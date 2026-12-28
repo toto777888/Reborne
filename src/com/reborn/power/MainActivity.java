@@ -536,6 +536,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
             String rl = c.role.toLowerCase(Locale.US);
             String m = c.model.replace("Maxim ", "").replace("Renesas / IDT ", "IDT ").replace("NXP ", "")
                     .replace("SG Micro ", "").replace("Unisoc ", "").replace("Orient-Chip ", "")
+                    .replace("Samsung ", "").replace("Qualcomm ", "").replace("MediaTek ", "")
                     .replace(" (Adaptive Fast Charge)", "");
             if (rl.contains("usb-c") || rl.contains("tcpc")) tcpc = m;
             else if (rl.contains("direct") || rl.contains("pps")) { pump = m; hasPump = true; }

@@ -947,20 +947,40 @@ render_tab1:
     mov     w5, #2
     bl      ui_text
 
+    // Compute zeroY in s27 first so mid-axis label never overlaps 0W!
+    fmov    w10, s22
+    mov     w11, #348
+    mul     w9, w24, w11
+    sdiv    w9, w9, w10
+    add     w9, w9, w20
+    add     w9, w9, #298
+    fmov    s27, w9                     // zeroY
+
     mov     w0, #152
     add     w1, w20, #472
     mov     w2, #848
     mov     w3, #2
     ldr     w4, =C_GRID
     bl      ui_fill_rect
+    cmp     w28, #0
+    bge     .Lt1_m0_mid_lbl
+    fmov    w9, s27
+    add     w10, w20, #472
+    sub     w9, w9, w10
+    cmp     w9, #0
+    cneg    w9, w9, lt
+    cmp     w9, #36
+    blt     .Lt1_m0_bot_grid            // skip mid text when 0W baseline is right next to midY!
+.Lt1_m0_mid_lbl:
     mov     x0, sp
     add     w9, w24, w28
     asr     w9, w9, #1
-    mov     w10, #1000
-    sdiv    w1, w9, w10
+    mov     w10, #100
+    sdiv    w1, w9, w10                 // deciW for exact 2.5W / 3.0W labels
     sxtw    x1, w1
-    mov     w2, #0
-    bl      fmt_int
+    mov     w2, #1
+    mov     w3, #0
+    bl      fmt_dec
     mov     w9, #'W'
     strb    w9, [x0], #1
     strb    wzr, [x0]
@@ -972,6 +992,7 @@ render_tab1:
     mov     w5, #2
     bl      ui_text
 
+.Lt1_m0_bot_grid:
     mov     w0, #152
     add     w1, w20, #646
     mov     w2, #848
@@ -998,18 +1019,11 @@ render_tab1:
     mov     w5, #2
     bl      ui_text
 
-    // Compute zeroY in s27 and draw 0W baseline if minMw < 0
-    fmov    w10, s22
-    mov     w11, #348
-    mul     w9, w24, w11
-    sdiv    w9, w9, w10
-    add     w9, w9, w20
-    add     w9, w9, #298
-    fmov    s27, w9                     // zeroY
+    // Draw 0W baseline if minMw < 0
     cmp     w28, #0
     bge     .Lt1_m0_plot
     mov     w0, #152
-    mov     w1, w9
+    fmov    w1, s27
     mov     w2, #848
     mov     w3, #2
     ldr     w4, =C_ZERO

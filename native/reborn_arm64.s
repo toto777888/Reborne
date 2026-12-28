@@ -1002,20 +1002,22 @@ Java_com_reborn_power_NativeCore_nativeQueryHistory:
     str     w9, [sp, #380]
 
     add     x10, sp, #256               // acc[]
-    ldrsh   x0, [x12, #4]               // pInCenti (clamp >= 0)
+    ldrsh   x0, [x12, #4]               // pInCenti * 10 = mW (clamp >= 0)
     cmp     x0, #0
     csel    x0, x0, xzr, gt
+    mov     x2, #10
+    mul     x0, x0, x2
     ldr     x1, [x10, #0]
     add     x1, x1, x0
     str     x1, [x10, #0]
 
-    ldrsh   x0, [x12, #6]               // pBatCenti (signed!)
+    ldrsh   x0, [x12, #6]               // pBatCenti * 10 = signed mW!
+    mul     x0, x0, x2
     ldr     x1, [x10, #8]
     add     x1, x1, x0
     str     x1, [x10, #8]
 
     ldrh    w0, [x12, #8]               // pSysCenti * 10 = mW
-    mov     x2, #10
     mul     x0, x0, x2
     ldr     x1, [x10, #16]
     add     x1, x1, x0

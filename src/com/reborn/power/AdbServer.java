@@ -265,9 +265,16 @@ public final class AdbServer {
                         .append('|').append(devName).append('|').append(modalias).append('\n');
             }
         }
-        // Universal bound I2C & platform driver scan (works even when /sys/class/power_supply is SELinux-blocked!)
+        // Universal bound I2C, platform & SPMI driver scan (works even when /sys/class/power_supply is SELinux-blocked!)
         scanBoundDrivers(sb, "/sys/bus/i2c/drivers", "i2c");
         scanBoundDrivers(sb, "/sys/bus/platform/drivers", "plat");
+        scanBoundDrivers(sb, "/sys/bus/spmi/drivers", "spmi");
+        File[] bls = new File("/sys/class/backlight").listFiles();
+        if (bls != null && bls.length > 0) {
+            String bp = "";
+            try { bp = bls[0].getCanonicalPath(); } catch (Throwable ignored) {}
+            sb.append("@BL_NAME:").append(bls[0].getName()).append('|').append(bp).append('\n');
+        }
         return sb.toString();
     }
 
@@ -314,7 +321,12 @@ public final class AdbServer {
                 || low.contains("ocp813") || low.contains("tps651") || low.contains("sm5109")
                 || low.contains("rt4801") || low.contains("ktz886") || low.contains("lm369")
                 || low.contains("lm362") || low.contains("fan535") || low.contains("syr82")
-                || low.contains("syr83") || low.contains("qcom_rpmh") || low.contains("mt6359");
+                || low.contains("syr83") || low.contains("qcom_rpmh") || low.contains("rpmh-reg")
+                || low.contains("mt6359") || low.contains("mt6363") || low.contains("s2dos")
+                || low.contains("pm8550") || low.contains("pm8450") || low.contains("pm8350")
+                || low.contains("pmk8350") || low.contains("wled") || low.contains("oled")
+                || low.contains("max77826") || low.contains("exynos-dsim") || low.contains("drmdsim")
+                || low.contains("mdss-dsi") || low.contains("mtk_disp") || low.contains("sprd-dpu");
     }
 
     private static String resolveDtChipFromPath(String path) {
@@ -436,31 +448,55 @@ public final class AdbServer {
                 }
             }
             File kgslClk = new File("/sys/class/kgsl/kgsl-3d0/clock_mhz");
+            File maliCur = new File("/sys/class/misc/mali0/device/cur_freq");
+            File exyGpu = new File("/sys/kernel/gpu/gpu_clock");
             if (kgslClk.canRead()) {
                 sharedSb.append("@GPU_M:")
                         .append(readFirstLineLocked(kgslClk)).append('|')
                         .append(readFirstLineLocked(new File("/sys/class/kgsl/kgsl-3d0/max_clock_mhz"))).append('|')
                         .append(readFirstLineLocked(new File("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage"))).append('\n');
+            } else if (maliCur.canRead()) {
+                File mDir = maliCur.getParentFile();
+                String u = readFirstLineLocked(new File(mDir, "utilization"));
+                if (u.isEmpty()) u = readFirstLineLocked(new File(mDir, "gpu_busy_percentage"));
+                String mn = readFirstLineLocked(new File(mDir, "min_freq"));
+                if (mn.isEmpty()) mn = readFirstLineLocked(new File(mDir, "hint_min_freq"));
+                sharedSb.append("@GPU_H:")
+                        .append(readFirstLineLocked(maliCur)).append('|')
+                        .append(readFirstLineLocked(new File(mDir, "max_freq"))).append('|')
+                        .append(u).append('|').append(mn).append('\n');
+                appendGpuTransStatLocked(new File(mDir, "trans_stat"));
+            } else if (exyGpu.canRead()) {
+                sharedSb.append("@GPU_H:")
+                        .append(readFirstLineLocked(exyGpu)).append('|')
+                        .append(readFirstLineLocked(new File("/sys/kernel/gpu/gpu_max_clock"))).append('|')
+                        .append(readFirstLineLocked(new File("/sys/kernel/gpu/gpu_busy"))).append('|')
+                        .append(readFirstLineLocked(new File("/sys/kernel/gpu/gpu_min_clock"))).append('\n');
             } else {
                 File dfRoot = new File("/sys/class/devfreq");
                 File[] dfDirs = dfRoot.listFiles();
                 if (dfDirs != null) {
                     for (File g : dfDirs) {
                         String gn = g.getName().toLowerCase(java.util.Locale.US);
-                        if (!gn.contains("gpu") && !gn.contains("g3d") && !gn.contains("mali")) continue;
+                        if (!gn.contains("gpu") && !gn.contains("g3d") && !gn.contains("mali")
+                                && !gn.contains("pvr") && !gn.contains("rgx") && !gn.contains("gpufreq")) continue;
                         File cf = new File(g, "cur_freq");
                         if (!cf.canRead()) continue;
                         String u = readFirstLineLocked(new File(g, "device/utilization"));
+                        if (u.isEmpty()) u = readFirstLineLocked(new File(g, "utilization"));
                         if (u.isEmpty()) u = readFirstLineLocked(new File(g, "gpu_busy_percentage"));
                         sharedSb.append("@GPU_H:")
                                 .append(readFirstLineLocked(cf)).append('|')
                                 .append(readFirstLineLocked(new File(g, "max_freq"))).append('|')
                                 .append(u).append('|')
                                 .append(readFirstLineLocked(new File(g, "min_freq"))).append('\n');
+                        appendGpuTransStatLocked(new File(g, "trans_stat"));
                         break;
                     }
                 }
             }
+            String ged = readFirstLineLocked(new File("/sys/kernel/ged/hal/gpu_utilization"));
+            if (!ged.isEmpty()) sharedSb.append("@GPU_GED:").append(ged).append('\n');
             // Refresh official ThermalHAL cooling devices & hot sensors asynchronously every 4s (0ms live latency!)
             if (!thermalPollInFlight && now - lastThermalPollMs >= 4_000L) {
                 thermalPollInFlight = true;
@@ -539,6 +575,32 @@ public final class AdbServer {
         } catch (Throwable t) {
             return "";
         }
+    }
+
+    private static void appendGpuTransStatLocked(File f) {
+        String txt = readFileSmallLocked(f);
+        if (txt.isEmpty()) return;
+        StringBuilder ts = new StringBuilder(128);
+        int start = 0, len = txt.length();
+        while (start < len) {
+            int nl = txt.indexOf('\n', start);
+            if (nl < 0) nl = len;
+            String line = txt.substring(start, nl).trim();
+            start = nl + 1;
+            int col = line.indexOf(':');
+            if (col <= 0) continue;
+            String fStr = line.substring(0, col).replace("*", "").trim();
+            if (fStr.isEmpty() || !Character.isDigit(fStr.charAt(0))) continue;
+            int lastSp = line.lastIndexOf(' ');
+            int lastTab = line.lastIndexOf('\t');
+            int sep = Math.max(lastSp, lastTab);
+            if (sep <= col) continue;
+            String tStr = line.substring(sep + 1).trim();
+            if (!tStr.isEmpty() && Character.isDigit(tStr.charAt(0))) {
+                ts.append(fStr).append(':').append(tStr).append(',');
+            }
+        }
+        if (ts.length() > 0) sharedSb.append("@GPU_TS:").append(ts).append('\n');
     }
 
     private static String readFileSmallLocked(File f) {

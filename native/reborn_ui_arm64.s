@@ -2313,11 +2313,14 @@ render_tab0:
     str     w12, [sp, #236]
 
     // ---- ROW 1: TOP INPUT SOURCE(S) ----
-    // If flowFullHw && HAS_WIRELESS -> dual top boxes (USB-C left + Bobine Qi right, greyed when standby!)
+    // If flowFullHw && HAS_WIRELESS -> dual top boxes (USB-C left cx=296 + Bobine Qi right cx=784)
+    str     wzr, [sp, #220]             // dualTop = 0
     tst     w24, #512
     beq     .Lt0_d_top_single
     tst     x23, #0x800000              // HAS_WIRELESS (bit 23)?
     beq     .Lt0_d_top_single
+    mov     w9, #1
+    str     w9, [sp, #220]              // dualTop = 1
 
     // Dual Source Left: PORT USB-C (x=76, y+106, w=440, h=152)
     mov     w9, #0
@@ -2378,6 +2381,11 @@ render_tab0:
     bl      fmt_dec
     adr     x1, .Ls_v_dot
     bl      fmt_str
+    tst     x23, #16                    // pInEstimated?
+    beq     .Lt0_du_up_nt
+    mov     w10, #'~'
+    strb    w10, [x0], #1
+.Lt0_du_up_nt:
     ldr     x1, [x22, #24]
     mov     w2, #0
     bl      fmt_watts
@@ -2444,6 +2452,11 @@ render_tab0:
     mov     x0, sp
     fmov    w9, s20
     cbz     w9, .Lt0_du_qoff_t
+    tst     x23, #4                     // hasLiveVbus?
+    bne     .Lt0_du_qv_nt
+    mov     w10, #'~'
+    strb    w10, [x0], #1
+.Lt0_du_qv_nt:
     ldr     x1, [x22, #8]
     mov     x10, #10000
     sdiv    x1, x1, x10
@@ -2452,6 +2465,11 @@ render_tab0:
     bl      fmt_dec
     adr     x1, .Ls_v_dot
     bl      fmt_str
+    tst     x23, #16                    // pInEstimated?
+    beq     .Lt0_du_qp_nt
+    mov     w10, #'~'
+    strb    w10, [x0], #1
+.Lt0_du_qp_nt:
     ldr     x1, [x22, #24]
     mov     w2, #0
     bl      fmt_watts
@@ -2600,6 +2618,8 @@ render_tab0:
     // ========================================================================
     // TOPOLOGY A: SINGLE-PATH NVDC BUCK (Centered, active OR greyed if Full-HW unplugged)
     // ========================================================================
+    ldr     w9, [sp, #220]              // dualTop (USB cx=296 + Qi cx=784)?
+    cbnz    w9, .Lt0_s_inw_dual
     mov     w0, #540
     add     w1, w20, #258
     mov     w2, #540
@@ -2610,6 +2630,70 @@ render_tab0:
     mov     w5, #8                      // dashed when unplugged in Full-HW
 .Lt0_s_inw:
     bl      ui_flow_wire
+    b       .Lt0_s_inw_done
+
+.Lt0_s_inw_dual:
+    // Dual top (USB cx=296, Qi cx=784) feeding centered Buck (cx=540)
+    ldr     w9, [sp, #244]              // buckActive
+    cbz     w9, .Lt0_s_inw_d_off
+    tst     x23, #2                     // wireless?
+    bne     .Lt0_s_inw_d_qi
+    // USB active (left): draw Qi standby dashed first, then USB active L-bus ON TOP
+    mov     w0, #784
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #540
+    add     w4, w20, #292
+    ldr     w5, =C_DIM
+    mov     w6, #8
+    bl      ui_flow_bus
+    mov     w0, #296
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #540
+    add     w4, w20, #328
+    ldr     w5, [sp, #232]
+    mov     w6, #1
+    bl      ui_flow_bus
+    b       .Lt0_s_inw_done
+.Lt0_s_inw_d_qi:
+    // Qi active (right): draw USB standby dashed first, then Qi active L-bus ON TOP
+    mov     w0, #296
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #540
+    add     w4, w20, #292
+    ldr     w5, =C_DIM
+    mov     w6, #8
+    bl      ui_flow_bus
+    mov     w0, #784
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #540
+    add     w4, w20, #328
+    ldr     w5, [sp, #232]
+    mov     w6, #1
+    bl      ui_flow_bus
+    b       .Lt0_s_inw_done
+.Lt0_s_inw_d_off:
+    // Unplugged in Full-HW: both USB (296) & Qi (784) dashed into center Buck (540)
+    mov     w0, #296
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #540
+    add     w4, w20, #328
+    ldr     w5, =C_DIM
+    mov     w6, #8
+    bl      ui_flow_bus
+    mov     w0, #784
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #540
+    add     w4, w20, #292
+    ldr     w5, =C_DIM
+    mov     w6, #8
+    bl      ui_flow_bus
+.Lt0_s_inw_done:
 
     // Centered PMIC BUCK Box: x=176, y+328, w=728, h=174, r=28
     mov     w0, #176
@@ -2917,10 +3001,14 @@ render_tab0:
 .Lt0_dc_ra_ok:
     str     w9, [sp, #248]              // reuse [sp+248] as rightActive for dual row!
 
-    // Top Z-buses from Source (540, y+258) -> Buck (296, y+328) & Right IC (784, y+328)
-    // Draw inactive branch FIRST (dashed), then active ON TOP!
+    // Top buses from Source(s) -> Buck (296, y+328) & Right IC (784, y+328)
+    // Adapt cleanly when dualTop=1 (USB-C at x=296, Bobine Qi at x=784) vs single centered source (x=540)!
     ldr     w28, [sp, #244]             // buckActive
     ldr     w26, [sp, #232]             // inCol
+    ldr     w10, [sp, #220]             // dualTop?
+    cbnz    w10, .Lt0_dc_dualtop_bus
+
+    // Single centered top source (x=540) -> Left (296) & Right (784)
     cbnz    w9, .Lt0_dc_bus_r_on
     // Right inactive (dashed)
     mov     w0, #540
@@ -2943,6 +3031,125 @@ render_tab0:
     orr     w6, w6, #8
 .Lt0_dc_bkl_go:
     bl      ui_flow_bus
+    b       .Lt0_dc_boxes
+
+.Lt0_dc_dualtop_bus:
+    // Dual top boxes: PORT USB-C (cx=296) left + BOBINE QI (cx=784) right!
+    tst     x23, #1                     // plugged?
+    beq     .Lt0_dc_dt_unpl
+    tst     x23, #2                     // wireless (Qi active)?
+    bne     .Lt0_dc_dt_qi
+
+    // --- USB-C active (cx=296): draw Qi standby dashed first ---
+    mov     w0, #784
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #296
+    add     w4, w20, #292
+    ldr     w5, =C_DIM
+    mov     w6, #8
+    bl      ui_flow_bus
+    ldr     w9, [sp, #248]              // rightActive (pump / AFC HV)?
+    cbnz    w9, .Lt0_dc_dt_usb_ron
+    // Right IC standby dashed drop (784, y+292) -> (784, y+328)
+    mov     w0, #784
+    add     w1, w20, #292
+    mov     w2, #784
+    add     w3, w20, #328
+    ldr     w4, =C_DIM
+    mov     w5, #8
+    bl      ui_flow_wire
+    // Active straight wire from PORT USB-C (296, y+258) -> PMIC BUCK (296, y+328)!
+    mov     w0, #296
+    add     w1, w20, #258
+    mov     w2, #296
+    add     w3, w20, #328
+    ldr     w4, [sp, #232]
+    ldr     w5, [sp, #244]
+    cbnz    w5, .Lt0_dc_dt_ub_go
+    mov     w5, #8
+.Lt0_dc_dt_ub_go:
+    bl      ui_flow_wire
+    b       .Lt0_dc_boxes
+
+.Lt0_dc_dt_usb_ron:
+    // USB-C (296) feeding BOTH Right Pump/HV (784) and Left Buck (296)
+    mov     w0, #296
+    add     w1, w20, #258
+    mov     w2, #296
+    add     w3, w20, #328
+    ldr     w9, [sp, #244]
+    cbnz    w9, .Lt0_dc_dt_uamb
+    ldr     w4, =C_DIM
+    mov     w5, #8
+    b       .Lt0_dc_dt_uamb2
+.Lt0_dc_dt_uamb:
+    ldr     w4, =C_AMB
+    mov     w5, #1
+.Lt0_dc_dt_uamb2:
+    bl      ui_flow_wire
+    // Active Violet Z-bus from PORT USB-C (296, y+258) -> y+292 -> Right IC (784, y+328)!
+    mov     w0, #296
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #784
+    add     w4, w20, #328
+    ldr     w5, =C_VIO
+    mov     w6, #1
+    bl      ui_flow_bus
+    b       .Lt0_dc_boxes
+
+.Lt0_dc_dt_qi:
+    // --- BOBINE QI active (cx=784) -> PMIC BUCK (cx=296); USB-C & Pump standby ---
+    mov     w0, #296
+    add     w1, w20, #258
+    mov     w2, #296
+    add     w3, w20, #292
+    ldr     w4, =C_DIM
+    mov     w5, #8
+    bl      ui_flow_wire
+    mov     w0, #784
+    add     w1, w20, #292
+    mov     w2, #784
+    add     w3, w20, #328
+    ldr     w4, =C_DIM
+    mov     w5, #8
+    bl      ui_flow_wire
+    // Active Violet Z-bus from BOBINE QI (784, y+258) -> y+292 -> PMIC BUCK (296, y+328)!
+    mov     w0, #784
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #296
+    add     w4, w20, #328
+    ldr     w5, =C_VIO
+    mov     w6, #1
+    bl      ui_flow_bus
+    b       .Lt0_dc_boxes
+
+.Lt0_dc_dt_unpl:
+    // --- Unplugged in Full-HW: clean dashed paths from BOTH USB (296) & Qi (784) ---
+    mov     w0, #296
+    add     w1, w20, #258
+    mov     w2, #296
+    add     w3, w20, #328
+    ldr     w4, =C_DIM
+    mov     w5, #8
+    bl      ui_flow_wire
+    mov     w0, #784
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #296
+    add     w4, w20, #292
+    ldr     w5, =C_DIM
+    mov     w6, #8
+    bl      ui_flow_bus
+    mov     w0, #784
+    add     w1, w20, #292
+    mov     w2, #784
+    add     w3, w20, #328
+    ldr     w4, =C_DIM
+    mov     w5, #8
+    bl      ui_flow_wire
     b       .Lt0_dc_boxes
 
 .Lt0_dc_bus_r_on:

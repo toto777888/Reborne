@@ -33,9 +33,10 @@ public final class PowerCollector {
             "while read c;do " +
             "if [ \"$c\" = D ];then " +
             "for d in /sys/class/power_supply/*;do [ -e \"$d\" ]||continue;echo \"@CHIP:${d##*/}|$(readlink -f \"$d\" 2>/dev/null)|$(cat \"$d/device/name\" 2>/dev/null)|$(cat \"$d/device/modalias\" 2>/dev/null)\";done;" +
-            "for b in i2c platform;do t=i2c;[ \"$b\" = platform ]&&t=plat;for drv in /sys/bus/$b/drivers/*;do [ -d \"$drv\" ]||continue;n=\"${drv##*/}\";" +
-            "case \"$n\" in *chg*|*charg*|*fgu*|*fuel*|*gauge*|*pmic*|*typec*|*tcpc*|*afc*|*wlc*|*wireless*|*pump*|*sgm415*|*bq25*|*bq24*|*bq27*|*sy697*|*upm6*|*eta69*|*fan540*|*rt94*|*rt975*|*rt171*|*hl70*|*hl71*|*mp27*|*sc85*|*sc898*|*ln800*|*nu21*|*nu16*|*pca946*|*max77*|*max17*|*s2mu*|*s2mp*|*s2mg*|*s2asl*|*s2miw*|*sm57*|*sm54*|*sm56*|*smb1*|*mt63*|*cw201*|*cw221*|*lc709*|*fusb30*|*ptn51*|*tusb32*|*husb31*|*wusb38*|*p941*|*p922*|*p938*|*stwlc*|*cps40*|*sc27xx-reg*|*sc27xx-pd*|*sc2730*|*cpudvfs*|*ocp813*|*tps651*|*sm5109*|*rt4801*|*ktz886*|*lm369*|*lm362*|*fan535*|*syr82*|*syr83*) " +
+            "for b in i2c platform spmi;do t=i2c;[ \"$b\" = platform ]&&t=plat;[ \"$b\" = spmi ]&&t=spmi;for drv in /sys/bus/$b/drivers/*;do [ -d \"$drv\" ]||continue;n=\"${drv##*/}\";" +
+            "case \"$n\" in *chg*|*charg*|*fgu*|*fuel*|*gauge*|*pmic*|*typec*|*tcpc*|*afc*|*wlc*|*wireless*|*pump*|*sgm415*|*bq25*|*bq24*|*bq27*|*sy697*|*upm6*|*eta69*|*fan540*|*rt94*|*rt975*|*rt171*|*hl70*|*hl71*|*mp27*|*sc85*|*sc898*|*ln800*|*nu21*|*nu16*|*pca946*|*max77*|*max17*|*s2mu*|*s2mp*|*s2mg*|*s2asl*|*s2miw*|*s2dos*|*sm57*|*sm54*|*sm56*|*smb1*|*mt63*|*cw201*|*cw221*|*lc709*|*fusb30*|*ptn51*|*tusb32*|*husb31*|*wusb38*|*p941*|*p922*|*p938*|*stwlc*|*cps40*|*sc27xx-reg*|*sc27xx-pd*|*sc2730*|*cpudvfs*|*ocp813*|*tps651*|*sm5109*|*rt4801*|*ktz886*|*lm369*|*lm362*|*fan535*|*syr82*|*syr83*|*pm8*|*rpmh*reg*|*wled*|*oled*|*exynos-dsim*|*drmdsim*|*mdss*dsi*|*mtk*disp*|*sprd*dpu*) " +
             "for ch in \"$drv\"/*;do cn=\"${ch##*/}\";case \"$cn\" in bind|unbind|uevent|module) continue;;esac;[ \"$t\" = i2c ]&&case \"$cn\" in [0-9]*-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]);;*) continue;;esac;echo \"@DRV:$t|$n|$cn|$(readlink -f \"$ch\" 2>/dev/null)\";break;done;;esac;done;done;" +
+            "for bl in /sys/class/backlight/*;do [ -d \"$bl\" ]&&echo \"@BL_NAME:${bl##*/}|$(readlink -f \"$bl\" 2>/dev/null)\"&&break;done;" +
             "for p in /sys/devices/platform/*/*/*/usb_power_delivery/pd* /sys/class/usb_power_delivery/pd*;do [ -d \"$p\" ]||continue;echo \"@PD_REV:$(cat \"$p/revision\" 2>/dev/null)\";" +
             "for k in \"$p\"/source-capabilities/* \"$p\"/sink-capabilities/*;do [ -d \"$k\" ]||continue;echo \"@PD_CAP:${k##*/}|$(cat \"$k/voltage\" 2>/dev/null)|$(cat \"$k/maximum_current\" \"$k/operational_current\" 2>/dev/null|head -n1)\";done;done;" +
             "echo \"@SOC:$(getprop ro.soc.manufacturer) $(getprop ro.soc.model) $(getprop ro.board.platform)\";" +
@@ -54,7 +55,12 @@ public final class PowerCollector {
             "[ -r /proc/stat ]&&echo \"@CPU_STAT:$(head -n1 /proc/stat 2>/dev/null)\";" +
             "for bl in /sys/class/backlight/*;do [ -d \"$bl\" ]||continue;b=$(head -n1 \"$bl/actual_brightness\" 2>/dev/null);[ -z \"$b\" ]&&b=$(head -n1 \"$bl/brightness\" 2>/dev/null);m=$(head -n1 \"$bl/max_brightness\" 2>/dev/null);[ -n \"$b\" ]&&[ -n \"$m\" ]&&[ \"$m\" -gt 0 ] 2>/dev/null&&echo \"@BL:$b|$m\"&&break;done;" +
             "if [ -r /sys/class/kgsl/kgsl-3d0/clock_mhz ];then echo \"@GPU_M:$(head -n1 /sys/class/kgsl/kgsl-3d0/clock_mhz 2>/dev/null)|$(head -n1 /sys/class/kgsl/kgsl-3d0/max_clock_mhz 2>/dev/null)|$(head -n1 /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null)\";" +
-            "else for g in /sys/class/devfreq/*gpu* /sys/class/devfreq/*g3d* /sys/class/devfreq/*mali*;do [ -r \"$g/cur_freq\" ]||continue;u=$(head -n1 \"$g/device/utilization\" 2>/dev/null);[ -z \"$u\" ]&&u=$(head -n1 \"$g/gpu_busy_percentage\" 2>/dev/null);echo \"@GPU_H:$(head -n1 \"$g/cur_freq\" 2>/dev/null)|$(head -n1 \"$g/max_freq\" 2>/dev/null)|$u|$(head -n1 \"$g/min_freq\" 2>/dev/null)\";break;done;fi;" +
+            "elif [ -r /sys/class/misc/mali0/device/cur_freq ];then g=/sys/class/misc/mali0/device;u=$(head -n1 \"$g/utilization\" 2>/dev/null);[ -z \"$u\" ]&&u=$(head -n1 \"$g/gpu_busy_percentage\" 2>/dev/null);mn=$(head -n1 \"$g/min_freq\" 2>/dev/null);[ -z \"$mn\" ]&&mn=$(head -n1 \"$g/hint_min_freq\" 2>/dev/null);echo \"@GPU_H:$(head -n1 \"$g/cur_freq\" 2>/dev/null)|$(head -n1 \"$g/max_freq\" 2>/dev/null)|$u|$mn\";" +
+            "[ -r \"$g/trans_stat\" ]&&echo \"@GPU_TS:$(awk '/^[ *]*[0-9]+:/{f=$1;gsub(/[^0-9]/,\"\",f);if(f>0&&$NF~/^[0-9]+$/)printf \"%s:%s,\",f,$NF}' \"$g/trans_stat\" 2>/dev/null)\";" +
+            "elif [ -r /sys/kernel/gpu/gpu_clock ];then echo \"@GPU_H:$(head -n1 /sys/kernel/gpu/gpu_clock 2>/dev/null)|$(head -n1 /sys/kernel/gpu/gpu_max_clock 2>/dev/null)|$(head -n1 /sys/kernel/gpu/gpu_busy 2>/dev/null)|$(head -n1 /sys/kernel/gpu/gpu_min_clock 2>/dev/null)\";" +
+            "else for g in /sys/class/devfreq/*gpu* /sys/class/devfreq/*g3d* /sys/class/devfreq/*mali* /sys/class/devfreq/*pvr* /sys/class/devfreq/*rgx* /sys/class/devfreq/*gpufreq* /sys/devices/platform/*mali*;do [ -r \"$g/cur_freq\" ]||continue;u=$(head -n1 \"$g/device/utilization\" 2>/dev/null);[ -z \"$u\" ]&&u=$(head -n1 \"$g/utilization\" 2>/dev/null);[ -z \"$u\" ]&&u=$(head -n1 \"$g/gpu_busy_percentage\" 2>/dev/null);echo \"@GPU_H:$(head -n1 \"$g/cur_freq\" 2>/dev/null)|$(head -n1 \"$g/max_freq\" 2>/dev/null)|$u|$(head -n1 \"$g/min_freq\" 2>/dev/null)\";" +
+            "[ -r \"$g/trans_stat\" ]&&echo \"@GPU_TS:$(awk '/^[ *]*[0-9]+:/{f=$1;gsub(/[^0-9]/,\"\",f);if(f>0&&$NF~/^[0-9]+$/)printf \"%s:%s,\",f,$NF}' \"$g/trans_stat\" 2>/dev/null)\";break;done;fi;" +
+            "[ -r /sys/kernel/ged/hal/gpu_utilization ]&&echo \"@GPU_GED:$(head -n1 /sys/kernel/ged/hal/gpu_utilization 2>/dev/null)\";" +
             "echo " + MARKER + ";" +
             "elif [ \"$c\" = T ];then " +
             "dumpsys thermalservice 2>/dev/null|awk '/Current temperatures from HAL:/{s=1;buf=\"\";next}/Current cooling devices from HAL:/{s=2;buf=\"\";next}/Temperature static/{s=0;buf=\"\"}s==1{gsub(/\\r/,\"\");if(/Temperature\\{/){buf=$0}else if(buf!=\"\"){buf=buf $0}if(buf!=\"\"&&buf~/}/){v=buf;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);f=v+0;t=buf;sub(/.*mType=/,\"\",t);sub(/,.*/,\"\",t);i=t+0;n=buf;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);gsub(/^[ \\t]+|[ \\t]+$/,\"\",n);l=tolower(n);q=buf;sub(/.*mStatus=/,\"\",q);sub(/}.*/,\"\",q);u=q+0;buf=\"\";if(f>-30&&f<140){if(i==0||l~/^cpu|cputop|cluster[0-9]|big|mid|little|soc-thm|ank[0-9]|prometheus/){if(!hc||f>tc){tc=f;hc=1}}else if(i==1||l~/gpu|g3d|kgsl/){if(!hg||f>tg){tg=f;hg=1}}else if(i==9||l~/tpu|npu/){if(!ht||f>tt){tt=f;ht=1}}else if(i==3||l~/skin|board-thm/){if(!hs||f>ts){ts=f;hs=1}}else if(l~/qi_therm|wlc|wireless/){tq=f;hq=1}else if(l~/usb_pwr_therm2|cp_|pca946|charge_pump/){tp=f;hp=1}else if(l~/usb_pwr_therm|chg|pmic|pm8|quiet_therm|usb-thm/){if(!hm||l~/chg|usb_pwr_therm$/){tm=f;hm=1}}else if(l~/disp_therm|display|panel/){td=f;hd=1}}if(u>=1&&u>bs){bs=u;hot=n\" \"sprintf(\"%.1f\",f)\"°C\"}}}s==2&&/mType=1,/{v=$0;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);n=$0;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);if(v+0>0)cl=cl?cl\",\"n\"=\"v:n\"=\"v}END{if(cl)print \"@THERM_COOL:\"cl;if(hot)print \"@THERM_HOT:\"hot;c=\"\";if(hc)c=c\"cpu=\"sprintf(\"%.1f\",tc)\",\";if(hg)c=c\"gpu=\"sprintf(\"%.1f\",tg)\",\";if(ht)c=c\"tpu=\"sprintf(\"%.1f\",tt)\",\";if(hm)c=c\"pmic=\"sprintf(\"%.1f\",tm)\",\";if(hp)c=c\"pump=\"sprintf(\"%.1f\",tp)\",\";if(hq)c=c\"qi=\"sprintf(\"%.1f\",tq)\",\";if(hs)c=c\"skin=\"sprintf(\"%.1f\",ts)\",\";if(hd)c=c\"disp=\"sprintf(\"%.1f\",td)\",\";if(c)print \"@THERM_CHIPS:\"c}';" +
@@ -136,7 +142,26 @@ public final class PowerCollector {
             "lm3627", "TI LM3627x Boost (Écran/LED)",
             "fan53555", "Fairchild FAN53555 Buck (CPU)",
             "syr827", "Silergy SYR827 Buck (CPU)",
-            "syr837", "Silergy SYR837 Buck (CPU)"
+            "syr837", "Silergy SYR837 Buck (CPU)",
+            "s2mpg10", "Samsung S2MPG10 Main PMIC",
+            "s2mpg11", "Samsung S2MPG11 Sub-PMIC (Écran/IO)",
+            "s2mpg12", "Samsung S2MPG12 Main PMIC",
+            "s2mpg13", "Samsung S2MPG13 Sub-PMIC (Écran/IO)",
+            "s2mpg14", "Samsung S2MPG14 Main PMIC",
+            "s2mpg15", "Samsung S2MPG15 Sub-PMIC (Écran/IO)",
+            "s2dos05", "Samsung S2DOS05 OLED Boost",
+            "s2mps", "Samsung S2MPS Main PMIC",
+            "pm8550", "Qualcomm PM8550 Main PMIC",
+            "pm8450", "Qualcomm PM8450 Main PMIC",
+            "pm8350", "Qualcomm PM8350 Main PMIC",
+            "pmk8350", "Qualcomm PMK8350 PMIC",
+            "qti-oledb", "Qualcomm OLED Boost",
+            "spmi-wled", "Qualcomm WLED Boost",
+            "mt6359", "MediaTek MT6359 Main PMIC",
+            "mt6363", "MediaTek MT6363 Main PMIC",
+            "mt6368", "MediaTek MT6368 Sub-PMIC",
+            "mt6373", "MediaTek MT6373 Sub-PMIC",
+            "max77826", "Maxim MAX77826 PMIC/Boost"
     };
 
     private final Context appCtx;
@@ -159,6 +184,8 @@ public final class PowerCollector {
     private static volatile boolean sRootGranted = false;
     private long lastPipeThermMs = 0L;
     private final Map<String, String> cachedPipeTherm = new HashMap<>();
+    private final Map<Long, Long> prevGpuTransMs = new HashMap<>();
+    private int prevGpuLoadEma = -1;
 
     // Cached hardware discovery
     private final List<TelemetrySnapshot.ChipInfo> cachedChips = new ArrayList<>();
@@ -567,6 +594,10 @@ public final class PowerCollector {
         // Parse real hardware backlight brightness (0..100%) and GPU frequency/load
         int hwBlPct = parseBacklightPct(extraFields);
         parseGpuMetrics(snap, extraFields);
+        if (snap.gpuCurMhz <= 0) {
+            int directGpu = SubsystemEstimator.readDirectGpuMhz();
+            if (directGpu > 0) snap.gpuCurMhz = directGpu;
+        }
 
         // Live Subsystem Estimation + Physics-Consistent Power Reconciliation!
         // Only trust ASM's snap.pSysMw directly for scaling when unplugged or when a verified buck-output sensor exists.
@@ -1634,9 +1665,15 @@ public final class PowerCollector {
         cachedPdRevision = "";
         Map<String, TelemetrySnapshot.ChipInfo> dedup = new LinkedHashMap<>();
 
+        String blName = "";
+        String blPath = "";
         for (String line : lines) {
             if (line.startsWith("@SOC:")) {
                 cachedSocString = line.substring(5).trim();
+            } else if (line.startsWith("@BL_NAME:")) {
+                String[] bp = line.substring(9).split("\\|", -1);
+                if (bp.length >= 1) blName = bp[0].trim();
+                if (bp.length >= 2) blPath = bp[1].trim();
             } else if (line.startsWith("@BAT_LEARNED_MAH:")) {
                 long mah = parseLong(line.substring(17).trim(), 0);
                 if (mah >= 500 && mah <= 20000) cachedLearnedFullUah = mah * 1000L;
@@ -1683,6 +1720,8 @@ public final class PowerCollector {
 
         // Also run direct bound-driver & SystemProperties scan (covers SELinux-blocked power_supply OEMs!)
         scanLocalBoundDrivers(dedup);
+        ensureBacklightDisplayChip(dedup, blName, blPath);
+        ensureIntegratedCpuBuck(dedup);
 
         // Add SoC chip entry with bus communication label
         String soc = buildSocModelName();
@@ -1736,6 +1775,8 @@ public final class PowerCollector {
         cachedChips.clear();
         Map<String, TelemetrySnapshot.ChipInfo> dedup = new LinkedHashMap<>();
         scanLocalBoundDrivers(dedup);
+        ensureBacklightDisplayChip(dedup, "", "");
+        ensureIntegratedCpuBuck(dedup);
         dedup.put("soc", new TelemetrySnapshot.ChipInfo(
                 "SoC / Plateforme",
                 buildSocModelName(),
@@ -1750,10 +1791,43 @@ public final class PowerCollector {
     private void scanLocalBoundDrivers(Map<String, TelemetrySnapshot.ChipInfo> out) {
         scanLocalBus(out, "/sys/bus/i2c/drivers", "i2c");
         scanLocalBus(out, "/sys/bus/platform/drivers", "plat");
+        scanLocalBus(out, "/sys/bus/spmi/drivers", "spmi");
         String pmicId = getSysProp("ro.boot.pmic.chipid");
         if (!pmicId.isEmpty() && !hasRole(out, "PMIC Principal") && !hasRole(out, "PMIC Chargeur (Buck)")) {
             String pmName = pmicId.matches("\\d{4}") ? ("Unisoc SC" + pmicId + " PMIC") : ("PMIC " + pmicId);
             out.put("pmic_prop", new TelemetrySnapshot.ChipInfo("PMIC Principal", pmName, "ro.boot.pmic.chipid = " + pmicId + " • Bus SPI"));
+        }
+    }
+
+    private void ensureBacklightDisplayChip(Map<String, TelemetrySnapshot.ChipInfo> out, String blName, String blPath) {
+        if (hasRole(out, "Convertisseur Boost (Écran)")) return;
+        String bn = blName;
+        String bp = blPath;
+        if (bn == null || bn.isEmpty()) {
+            File[] bls = new File("/sys/class/backlight").listFiles();
+            if (bls != null && bls.length > 0) {
+                bn = bls[0].getName();
+                try { bp = bls[0].getCanonicalPath(); } catch (Throwable ignored) {}
+            }
+        }
+        if (bn != null && !bn.isEmpty()) {
+            String low = (bn + " " + bp).toLowerCase(Locale.US);
+            String bus = low.contains("dsi") ? "Bus MIPI-DSI" : (low.contains("spmi") ? "Bus SPMI" : "Bus Platform (PWM/DSI)");
+            String model = low.contains("panel") ? "Contrôleur OLED/DSI (" + bn + ")" : "Rétroéclairage (" + bn + ")";
+            out.put("disp_bl", new TelemetrySnapshot.ChipInfo("Convertisseur Boost (Écran)", model, bn + " • " + bus));
+        }
+    }
+
+    private void ensureIntegratedCpuBuck(Map<String, TelemetrySnapshot.ChipInfo> out) {
+        if (hasRole(out, "Régulateur CPU (Buck)")) return;
+        for (TelemetrySnapshot.ChipInfo c : out.values()) {
+            if ("PMIC Principal".equals(c.role)) {
+                String shortPmic = c.model.replace("Samsung ", "").replace("Qualcomm ", "").replace("MediaTek ", "").replace(" Main PMIC", "").trim();
+                String comm = c.details.contains("•") ? c.details.substring(c.details.indexOf('•') + 1).trim() : "Bus PMIC";
+                out.put("dvfs_pmic", new TelemetrySnapshot.ChipInfo("Régulateur CPU (Buck)",
+                        shortPmic + " Buck DVFS", "Régulateur CPU intégré • " + comm));
+                return;
+            }
         }
     }
 
@@ -1833,16 +1907,36 @@ public final class PowerCollector {
             role = "PMIC Principal";
             key = "pmic_sc27";
             model = "Unisoc " + scTag + " PMIC";
+        } else if (low.equals("s2mpg10") || low.equals("s2mpg12") || low.equals("s2mpg14")
+                || low.contains("s2mps") || low.contains("pm8550") || low.contains("pm8450")
+                || low.contains("pm8350") || low.contains("pmk8350") || low.contains("mt6359")
+                || low.contains("mt6363")) {
+            role = "PMIC Principal";
+            key = "pmic_" + comm;
+            model = prettifyChipName(drvName, "");
         } else if ((low.contains("cpudvfs") && low.contains("dcdc")) || low.contains("fan535")
-                || low.contains("syr82") || low.contains("syr83")) {
+                || low.contains("syr82") || low.contains("syr83") || low.contains("s2mpg10-regulator")
+                || low.contains("s2mpg12-regulator") || low.contains("s2mpg14-regulator")
+                || low.contains("rpmh-regulator")) {
             role = "Régulateur CPU (Buck)";
             key = "dvfs_" + comm;
-            model = low.contains("cpudvfs") ? "Buck DC-DC CPU (DVFS)" : prettifyChipName(drvName, "");
+            if (low.contains("cpudvfs")) model = "Buck DC-DC CPU (DVFS)";
+            else if (low.contains("s2mpg")) model = "Samsung " + drvName.substring(0, Math.min(7, drvName.length())).toUpperCase(Locale.US) + " Buck DVFS";
+            else if (low.contains("rpmh")) model = "Qualcomm RPMh Buck DVFS";
+            else model = prettifyChipName(drvName, "");
         } else if (low.contains("ocp813") || low.contains("tps651") || low.contains("sm5109")
-                || low.contains("rt4801") || low.contains("ktz886") || low.contains("lm369") || low.contains("lm362")) {
+                || low.contains("rt4801") || low.contains("ktz886") || low.contains("lm369") || low.contains("lm362")
+                || low.equals("s2mpg11") || low.equals("s2mpg13") || low.equals("s2mpg15")
+                || low.contains("s2dos05") || low.contains("oledb") || low.contains("wled")
+                || low.contains("max77826")) {
             role = "Convertisseur Boost (Écran)";
             key = "disp_" + comm;
             model = prettifyChipName(drvName, "");
+        } else if (low.contains("exynos-dsim") || low.contains("drmdsim") || low.contains("mdss-dsi")
+                || low.contains("mtk_disp") || low.contains("sprd-dpu")) {
+            role = "Convertisseur Boost (Écran)";
+            key = "disp_dsi";
+            model = low.contains("exynos") || low.contains("drmdsim") ? "Contrôleur OLED MIPI-DSI" : "Contrôleur Écran MIPI-DSI";
         } else {
             return;
         }
@@ -1950,7 +2044,7 @@ public final class PowerCollector {
         return -1;
     }
 
-    private static void parseGpuMetrics(TelemetrySnapshot snap, Map<String, String> extra) {
+    private void parseGpuMetrics(TelemetrySnapshot snap, Map<String, String> extra) {
         if (extra == null) return;
         String gm = extra.get("GPU_M");
         if (gm != null && !gm.isEmpty()) {
@@ -1967,25 +2061,96 @@ public final class PowerCollector {
             return;
         }
         String gh = extra.get("GPU_H");
+        long curHz = 0, maxHz = 0, minHz = 0;
         if (gh != null && !gh.isEmpty()) {
             String[] p = gh.split("\\|", -1);
-            long curHz = p.length >= 1 ? parseLong(p[0], 0) : 0;
-            long maxHz = p.length >= 2 ? parseLong(p[1], 0) : 0;
-            long minHz = p.length >= 4 ? parseLong(p[3], 0) : 0;
-            if (curHz > 0) {
-                snap.gpuCurMhz = (int) (curHz > 10_000_000L ? (curHz / 1_000_000L) : (curHz > 10_000L ? (curHz / 1000L) : curHz));
-            }
+            curHz = p.length >= 1 ? parseLong(p[0], 0) : 0;
+            maxHz = p.length >= 2 ? parseLong(p[1], 0) : 0;
+            minHz = p.length >= 4 ? parseLong(p[3], 0) : 0;
+            if (curHz > 0) snap.gpuCurMhz = toGpuMhz(curHz);
             if (p.length >= 3 && !p[2].trim().isEmpty()) {
-                snap.gpuLoadPct = (int) parseLong(p[2].replace("%", "").trim(), -1);
+                snap.gpuLoadPct = (int) Math.max(0L, Math.min(100L, parseLong(p[2].replace("%", "").trim(), -1)));
                 snap.gpuLoadEstimated = false;
-            } else if (curHz > 0 && maxHz > minHz && minHz > 0) {
-                snap.gpuLoadPct = (int) Math.max(0L, Math.min(100L, ((curHz - minHz) * 100L) / (maxHz - minHz)));
-                snap.gpuLoadEstimated = true;
-            } else if (curHz > 0 && maxHz > 0) {
-                snap.gpuLoadPct = (int) Math.max(0L, Math.min(100L, (curHz * 100L) / maxHz));
-                snap.gpuLoadEstimated = true;
             }
         }
+        // MediaTek GED hardware GPU utilization ("<busy> <block> <idle>")
+        if (snap.gpuLoadPct < 0) {
+            String ged = extra.get("GPU_GED");
+            if (ged != null && !ged.isEmpty()) {
+                String[] gp = ged.trim().split("\\s+");
+                if (gp.length >= 1) {
+                    int b = (int) parseLong(gp[0], -1);
+                    if (b >= 0 && b <= 100) {
+                        snap.gpuLoadPct = b;
+                        snap.gpuLoadEstimated = false;
+                    }
+                }
+            }
+        }
+        // Smooth time-weighted devfreq trans_stat / time_in_state delta (eliminates binary 0%-100% jumping!)
+        if (snap.gpuLoadPct < 0) {
+            String ts = extra.get("GPU_TS");
+            if (ts != null && !ts.isEmpty()) {
+                long dTimeSum = 0L;
+                long dFreqTime = 0L;
+                long tsMin = Long.MAX_VALUE;
+                long tsMax = 0L;
+                String[] entries = ts.split(",");
+                for (String ent : entries) {
+                    int col = ent.indexOf(':');
+                    if (col <= 0) continue;
+                    long f = parseLong(ent.substring(0, col), 0);
+                    long t = parseLong(ent.substring(col + 1), -1);
+                    if (f <= 0 || t < 0) continue;
+                    if (f < tsMin) tsMin = f;
+                    if (f > tsMax) tsMax = f;
+                    Long prevT = prevGpuTransMs.put(f, t);
+                    if (prevT != null && t >= prevT) {
+                        long dt = t - prevT;
+                        if (dt > 0) {
+                            dTimeSum += dt;
+                            dFreqTime += (f / 1000L) * dt; // scale by 1000 to avoid overflow
+                        }
+                    }
+                }
+                long lo = minHz > 0 ? minHz : (tsMin < Long.MAX_VALUE ? tsMin : 0L);
+                long hi = maxHz > 0 ? maxHz : tsMax;
+                if (dTimeSum > 0 && hi > lo && lo > 0) {
+                    long avgK = dFreqTime / dTimeSum;
+                    long loK = lo / 1000L;
+                    long hiK = hi / 1000L;
+                    int dutyPct = (int) Math.max(0L, Math.min(100L, ((avgK - loK) * 100L + (hiK - loK) / 2L) / (hiK - loK)));
+                    snap.gpuLoadPct = dutyPct;
+                    snap.gpuLoadEstimated = true;
+                    // Reflect the real time-averaged clock during the tick so MHz matches load smoothly!
+                    int avgMhz = toGpuMhz(avgK * 1000L);
+                    if (avgMhz > 0) snap.gpuCurMhz = avgMhz;
+                    prevGpuLoadEma = dutyPct;
+                    return;
+                }
+            }
+        }
+        // Fallback: instantaneous min..max normalized scaling with EMA smoothing (only when BOTH min & max are known!)
+        if (snap.gpuLoadPct < 0 && curHz > 0 && maxHz > minHz && minHz > 0) {
+            int inst = (int) Math.max(0L, Math.min(100L, ((curHz - minHz) * 100L) / (maxHz - minHz)));
+            int sm = (prevGpuLoadEma >= 0) ? ((prevGpuLoadEma * 2 + inst + 1) / 3) : inst;
+            prevGpuLoadEma = sm;
+            snap.gpuLoadPct = sm;
+            snap.gpuLoadEstimated = true;
+        } else if (snap.gpuLoadPct < 0 && curHz > 0 && maxHz > 0) {
+            int inst = (int) Math.max(0L, Math.min(100L, (curHz * 100L) / maxHz));
+            int sm = (prevGpuLoadEma >= 0) ? ((prevGpuLoadEma * 2 + inst + 1) / 3) : inst;
+            prevGpuLoadEma = sm;
+            snap.gpuLoadPct = sm;
+            snap.gpuLoadEstimated = true;
+        }
+    }
+
+    private static int toGpuMhz(long raw) {
+        if (raw <= 0) return 0;
+        if (raw > 10_000_000L) return (int) ((raw + 500_000L) / 1_000_000L); // Hz -> MHz
+        if (raw > 10_000L) return (int) ((raw + 500L) / 1000L);             // kHz -> MHz
+        return (int) raw;                                                   // already MHz
     }
 
     private static long normalizeVoltageUv(long raw) {

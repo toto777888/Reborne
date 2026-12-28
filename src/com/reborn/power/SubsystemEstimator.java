@@ -379,6 +379,33 @@ public final class SubsystemEstimator {
         return -1;
     }
 
+    public static int readDirectGpuMhz() {
+        long v = NativeCore.readSysfsLong("/sys/class/kgsl/kgsl-3d0/clock_mhz");
+        if (v > 10L && v < 5000L) return (int) v;
+        v = NativeCore.readSysfsLong("/sys/class/misc/mali0/device/cur_freq");
+        if (v > 0L) return normalizeGpuMhz(v);
+        v = NativeCore.readSysfsLong("/sys/kernel/gpu/gpu_clock");
+        if (v > 0L) return normalizeGpuMhz(v);
+        java.io.File dfRoot = new java.io.File("/sys/class/devfreq");
+        java.io.File[] dirs = dfRoot.listFiles();
+        if (dirs != null) {
+            for (java.io.File d : dirs) {
+                String n = d.getName().toLowerCase(java.util.Locale.US);
+                if (!n.contains("gpu") && !n.contains("g3d") && !n.contains("mali") && !n.contains("pvr") && !n.contains("rgx")) continue;
+                v = NativeCore.readSysfsLong(d.getAbsolutePath() + "/cur_freq");
+                if (v > 0L) return normalizeGpuMhz(v);
+            }
+        }
+        return 0;
+    }
+
+    private static int normalizeGpuMhz(long raw) {
+        if (raw <= 0L) return 0;
+        if (raw > 10_000_000L) return (int) ((raw + 500_000L) / 1_000_000L);
+        if (raw > 10_000L) return (int) ((raw + 500L) / 1000L);
+        return (int) raw;
+    }
+
     private static double parseDouble(String s, double def) {
         if (s == null) return def;
         try { return Double.parseDouble(s.trim()); } catch (Throwable t) { return def; }

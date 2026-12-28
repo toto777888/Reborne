@@ -134,8 +134,8 @@ public final class HistoryStore {
         if (samples > 0 && bins <= MAX_BINS) {
             int o = bins * 12, n = samples;
             flatBuf[o] = nowSec + tzOffSec;
-            flatBuf[o + 1] = clampShort((sumInMw / n) / 10L);
-            flatBuf[o + 2] = clampShort((sumBatMw / n) / 10L);
+            flatBuf[o + 1] = (int) (sumInMw / n);
+            flatBuf[o + 2] = (int) (sumBatMw / n);
             flatBuf[o + 3] = (int) (sumSysMw / n);
             flatBuf[o + 4] = (int) (sumScreenMw / n);
             flatBuf[o + 5] = (int) (sumCpuMw / n);
