@@ -1,8 +1,13 @@
--optimizationpasses 5
 -allowaccessmodification
 -repackageclasses ''
 -overloadaggressively
 -mergeinterfacesaggressively
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static int w(...);
+}
 
 # Manifest components
 -keep public class com.reborn.power.MainActivity

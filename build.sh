@@ -5,32 +5,36 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
 BT="$SDK/build-tools/36.0.0"
 PLATFORM="$SDK/platforms/android-35/android.jar"
+NDK_BIN="$SDK/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin"
 NDK_LIB="$SDK/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
 BUILD="$ROOT/build"
 
 rm -rf "$BUILD"
-mkdir -p "$BUILD/obj" "$BUILD/apk/lib/arm64-v8a" "$BUILD/apk/lib/armeabi-v7a" "$BUILD/apk/lib/x86_64" \
-         "$BUILD/classes" "$BUILD/res_flat" "$BUILD/gen" "$BUILD/pkg"
+mkdir -p "$BUILD/obj" "$BUILD/apk/lib/arm64-v8a" "$BUILD/classes" "$BUILD/res_flat" "$BUILD/gen" "$BUILD/pkg"
 
-echo "[1/6] Assembling pure-ASM cores + pure-ASM Native UI (arm64-v8a, armeabi-v7a, x86_64)..."
-clang -target aarch64-linux-android26 -c "$ROOT/native/reborn_arm64.s" -o "$BUILD/obj/reborn_arm64.o"
-clang -target aarch64-linux-android26 -c "$ROOT/native/reborn_font_arm64.s" -o "$BUILD/obj/reborn_font_arm64.o"
-clang -target aarch64-linux-android26 -c "$ROOT/native/reborn_ui_arm64.s" -o "$BUILD/obj/reborn_ui_arm64.o"
-clang -target aarch64-linux-android26 -c "$ROOT/native/reborn_ui_tab1_arm64.s" -o "$BUILD/obj/reborn_ui_tab1_arm64.o"
-ld.lld -shared -nostdlib -Bsymbolic --gc-sections -s --hash-style=gnu -z max-page-size=16384 -z noexecstack \
+echo "[1/6] Assembling pure-ASM core + HD Native UI (arm64-v8a, hidden internal syms)..."
+cat > "$BUILD/exports.map" << 'EOF'
+{
+    global:
+        Java_*;
+    local:
+        *;
+};
+EOF
+
+"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborn_arm64.s" -o "$BUILD/obj/reborn_arm64.o"
+"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborn_font_arm64.s" -o "$BUILD/obj/reborn_font_arm64.o"
+"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborn_ui_arm64.s" -o "$BUILD/obj/reborn_ui_arm64.o"
+"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborn_ui_tab1_arm64.s" -o "$BUILD/obj/reborn_ui_tab1_arm64.o"
+"$NDK_BIN/ld.lld" -shared -nostdlib -Bsymbolic --gc-sections -s --hash-style=gnu \
+    --version-script="$BUILD/exports.map" \
+    -z max-page-size=16384 -z noexecstack \
     -soname libreborn.so \
     "$BUILD/obj/reborn_arm64.o" "$BUILD/obj/reborn_font_arm64.o" \
     "$BUILD/obj/reborn_ui_arm64.o" "$BUILD/obj/reborn_ui_tab1_arm64.o" \
     -L"$NDK_LIB/aarch64-linux-android/26" -landroid \
     -o "$BUILD/apk/lib/arm64-v8a/libreborn.so"
-
-clang -target armv7a-linux-androideabi26 -c "$ROOT/native/reborn_arm32.s" -o "$BUILD/obj/reborn_arm32.o"
-ld.lld -shared -nostdlib -Bsymbolic --gc-sections -s --hash-style=gnu -z max-page-size=16384 -z noexecstack \
-    -soname libreborn.so "$BUILD/obj/reborn_arm32.o" -o "$BUILD/apk/lib/armeabi-v7a/libreborn.so"
-
-clang -target x86_64-linux-android26 -c "$ROOT/native/reborn_x86_64.s" -o "$BUILD/obj/reborn_x86_64.o"
-ld.lld -shared -nostdlib -Bsymbolic --gc-sections -s --hash-style=gnu -z max-page-size=16384 -z noexecstack \
-    -soname libreborn.so "$BUILD/obj/reborn_x86_64.o" -o "$BUILD/apk/lib/x86_64/libreborn.so"
+"$NDK_BIN/llvm-objcopy" --remove-section=.comment "$BUILD/apk/lib/arm64-v8a/libreborn.so"
 
 echo "[2/6] Compiling & optimizing resources with aapt2..."
 "$BT/aapt2" compile --dir "$ROOT/res" -o "$BUILD/res_flat/resources.zip"
@@ -57,17 +61,18 @@ java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 \
     --pg-conf "$ROOT/proguard-rules.pro" \
     --output "$BUILD/apk" @"$BUILD/classes.txt"
 
-echo "[5/6] Ultra-packing APK (7z max-deflate DEX/libs/res + stored 4B-aligned resources.arsc)..."
+echo "[5/6] Ultra-packing APK (0-extraction 16KB-aligned mmap .so + zero-gap entry order)..."
 unzip -q "$BUILD/base_opt.apk" -d "$BUILD/pkg"
 cp "$BUILD/apk/classes.dex" "$BUILD/pkg/"
 cp -r "$BUILD/apk/lib" "$BUILD/pkg/"
 (
     cd "$BUILD/pkg"
-    7z a -bd -tzip -mx=0 "$BUILD/unaligned.apk" resources.arsc >/dev/null
-    7z a -bd -tzip -mx=9 -mfb=258 -mpass=15 "$BUILD/unaligned.apk" AndroidManifest.xml classes.dex lib res >/dev/null
+    # Pack compressed entries + resources.arsc FIRST (~64.6 KB total), then append stored .so LAST so it lands right at 64 KB (0x10000) with <1 KB padding!
+    7z a -bd -tzip -mx=9 -mfb=258 -mpass=15 "$BUILD/unaligned.apk" AndroidManifest.xml classes.dex res >/dev/null
+    python3 -c 'import zipfile; z=zipfile.ZipFile("'"$BUILD/unaligned.apk"'","a"); z.write("resources.arsc",compress_type=zipfile.ZIP_STORED); z.write("lib/arm64-v8a/libreborn.so",compress_type=zipfile.ZIP_STORED); z.close()'
 )
 
-"$BT/zipalign" -f 4 "$BUILD/unaligned.apk" "$BUILD/aligned.apk"
+"$BT/zipalign" -P 16 -f 4 "$BUILD/unaligned.apk" "$BUILD/aligned.apk"
 
 echo "[6/6] Signing reborne.apk (APK Sig v2 only — API 26+)..."
 KEYSTORE="$ROOT/reborn-debug.keystore"
@@ -82,5 +87,5 @@ fi
 "$BT/apksigner" verify "$ROOT/reborne.apk"
 rm -f "$ROOT/reborn.apk"
 
-ls -lh "$ROOT/reborne.apk" "$BUILD/apk/classes.dex" "$BUILD/apk/lib/"*/libreborn.so
+ls -lh "$ROOT/reborne.apk" "$BUILD/apk/classes.dex" "$BUILD/apk/lib/arm64-v8a/libreborn.so"
 echo "DONE: $ROOT/reborne.apk"
