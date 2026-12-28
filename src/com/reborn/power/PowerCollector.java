@@ -40,10 +40,13 @@ public final class PowerCollector {
             "for k in \"$p\"/source-capabilities/* \"$p\"/sink-capabilities/*;do [ -d \"$k\" ]||continue;echo \"@PD_CAP:${k##*/}|$(cat \"$k/voltage\" 2>/dev/null)|$(cat \"$k/maximum_current\" \"$k/operational_current\" 2>/dev/null|head -n1)\";done;done;" +
             "echo \"@SOC:$(getprop ro.soc.manufacturer) $(getprop ro.soc.model) $(getprop ro.board.platform)\";" +
             "[ ! -r /sys/class/power_supply/battery/charge_full ]&&LC=$(dumpsys batterystats --charged 2>/dev/null|grep -m1 -E 'Last learned|Estimated battery capacity:'|sed -E 's/[^0-9]*([0-9]+).*/\\1/')&&[ -n \"$LC\" ]&&echo \"@BAT_LEARNED_MAH:$LC\";" +
+            "for cf in /sys/class/power_supply/battery/cycle_count /sys/class/power_supply/battery/batt_cycle /sys/class/power_supply/battery/fg_cycle /sys/class/power_supply/bms/cycle_count /sys/class/power_supply/maxfg/cycle_count;do [ -r \"$cf\" ]&&CV=$(head -n1 \"$cf\" 2>/dev/null)&&[ \"$CV\" -gt 0 ] 2>/dev/null&&echo \"@BAT_CYCLE:$CV\"&&break;done;" +
+            "[ -r /efs/FactoryApp/batt_discharge_level ]&&DL=$(head -n1 /efs/FactoryApp/batt_discharge_level 2>/dev/null)&&[ \"$DL\" -gt 0 ] 2>/dev/null&&echo \"@BAT_DISCH_LVL:$DL\";" +
+            "for af in /sys/class/power_supply/battery/fg_asoc /efs/FactoryApp/asoc;do [ -r \"$af\" ]&&AV=$(head -n1 \"$af\" 2>/dev/null)&&[ \"$AV\" -gt 0 ] 2>/dev/null&&echo \"@BAT_ASOC:$AV\"&&break;done;" +
             "echo " + MARKER + ";" +
             "elif [ \"$c\" = R ];then " +
             "for d in /sys/class/power_supply/*;do [ -r \"$d/uevent\" ]||continue;echo \"@PSY:${d##*/}\";cat \"$d/uevent\" 2>/dev/null;" +
-            "for x in usb_type voltage_max input_current_limit constant_charge_current voltage_ocv;do [ -r \"$d/$x\" ]&&echo \"POWER_SUPPLY_$(echo $x|tr a-z A-Z)=$(head -n1 \"$d/$x\" 2>/dev/null)\";done;done;" +
+            "for x in voltage_now current_now usb_type voltage_max input_current_limit constant_charge_current voltage_ocv;do [ -r \"$d/$x\" ]&&echo \"POWER_SUPPLY_$(echo $x|tr a-z A-Z)=$(head -n1 \"$d/$x\" 2>/dev/null)\";done;done;" +
             "for f in resistance resistance_avg charge_details charging_speed charge_stage charge_limit constant_charge_current constant_charge_voltage;do [ -r /sys/class/power_supply/battery/$f ]&&echo \"@BAT_$f:$(head -n1 /sys/class/power_supply/battery/$f 2>/dev/null)\";done;" +
             "for f in real_type pd_active quick_charge_type;do [ -r /sys/class/power_supply/usb/$f ]&&echo \"@USB_$f:$(head -n1 /sys/class/power_supply/usb/$f 2>/dev/null)\";done;" +
             "[ -r /sys/class/power_supply/usb/device/non_compliant_reasons ]&&echo \"@USB_non_compliant:$(head -n1 /sys/class/power_supply/usb/device/non_compliant_reasons 2>/dev/null)\";" +
@@ -157,6 +160,8 @@ public final class PowerCollector {
     private final List<String> cachedPdProfiles = new ArrayList<>();
     private String cachedSocString = "";
     private long cachedLearnedFullUah = 0;
+    private int cachedCycleCount = -1;
+    private int cachedAsocPct = -1;
     private long emaEstFullUah = 0;
     private volatile boolean discoveryDone = false;
     private volatile boolean discoveryInFlight = false;
@@ -492,9 +497,17 @@ public final class PowerCollector {
             }
         }
 
-        // If still no live VBUS but plugged, fall back to negotiated max voltage for display
+        if (snap.cycleCount < 0 && cachedCycleCount >= 0) {
+            snap.cycleCount = cachedCycleCount;
+        }
+        if (cachedAsocPct > 0 && cachedAsocPct <= 100 && snap.chargeDesignUah > 0
+                && (snap.chargeFullUah <= 0 || snap.chargeFullUah == snap.chargeDesignUah)) {
+            snap.chargeFullUah = (snap.chargeDesignUah * cachedAsocPct) / 100L;
+        }
+
+        // If still no live VBUS but plugged, fall back to safe nominal voltage (never a static 20V IC rating!)
         if (!snap.hasLiveVbus && snap.plugged) {
-            if (snap.vInMaxUv > 0) snap.vInUv = snap.vInMaxUv;
+            if (snap.vInMaxUv >= 4_500_000L && snap.vInMaxUv <= 12_500_000L) snap.vInUv = snap.vInMaxUv;
             else snap.vInUv = 5_000_000L;
         }
 
@@ -858,7 +871,7 @@ public final class PowerCollector {
         String activeInputName = "";
         String[] inputOrder = isWireless
                 ? new String[]{"wireless", "wlc", "dc"}
-                : new String[]{"usb", "pca9468-mains", "sc2730_fast_charger", "sgm4154x_charger", "ac", "mains", "pc_port", "dc", "wireless", "wlc"};
+                : new String[]{"usb", "pca9468-mains", "ac", "sgm4154x_charger", "mains", "pc_port", "dc", "wireless", "wlc"};
         for (String name : inputOrder) {
             Map<String, String> m = psyMap.get(name);
             if (m != null && "1".equals(m.get("POWER_SUPPLY_ONLINE"))) {
@@ -924,6 +937,22 @@ public final class PowerCollector {
             if (vMax > 0) snap.vInMaxUv = normalizeVoltageUv(vMax);
             if (iMax > 0) snap.iInMaxUa = normalizeUnsignedCurrentUa(iMax);
             if (iLim > 0) snap.iInputLimitUa = normalizeUnsignedCurrentUa(iLim);
+
+            // Universal live VBUS fallback: on Unisoc/MTK/Samsung when AC/charger is online (fast charge!),
+            // the live VBUS ADC often still lives on `usb/voltage_now` even while `usb/online == 0`!
+            if (!snap.hasLiveVbus && snap.plugged && !isWireless) {
+                String[] vbusNodes = {"usb", "ac", "mains", "charger", "main-charger", "sgm4154x_charger", "sc27xx-charger", "dc"};
+                for (String vn : vbusNodes) {
+                    Map<String, String> vm = psyMap.get(vn);
+                    if (vm == null) continue;
+                    long vv = normalizeVoltageUv(parseLong(vm.get("POWER_SUPPLY_VOLTAGE_NOW"), 0));
+                    if (vv >= 3_500_000L && vv <= 22_000_000L) {
+                        snap.vInUv = vv;
+                        snap.hasLiveVbus = true;
+                        break;
+                    }
+                }
+            }
 
             // Detect true hardware AICL clamping:
             // Must have input_current_limit < current_max AND actual input current pressed against the limit
@@ -1501,17 +1530,20 @@ public final class PowerCollector {
                 }
             }
 
-            // Check Unisoc/Samsung fast-charger power_supply (sc2730_fast_charger / sgm4154x_charger)
+            // Check Unisoc/Samsung fast-charger power_supply (NEVER copy static 20V IC rating into vInMaxUv!)
             Map<String, String> scFast = psyMap.get("sc2730_fast_charger");
             if (scFast != null) {
-                long fVmax = normalizeVoltageUv(parseLong(scFast.get("POWER_SUPPLY_VOLTAGE_MAX"), 0));
                 String fUt = extractBracketed(scFast.get("POWER_SUPPLY_USB_TYPE"));
-                if (fVmax > snap.vInMaxUv) snap.vInMaxUv = fVmax;
-                if (fVmax >= 8_500_000L || (fUt != null && (fUt.contains("AFC") || fUt.contains("SFCP") || fUt.contains("PD") || fUt.contains("FAST")))) {
-                    primary = fUt != null && fUt.contains("PD") ? "USB Power Delivery" : "Samsung AFC / Fast Charge";
+                boolean fOn = "1".equals(scFast.get("POWER_SUPPLY_ONLINE"));
+                boolean hvLive = snap.hasLiveVbus && snap.vInUv >= 7_200_000L;
+                if (hvLive || (fOn && fUt != null && (fUt.contains("AFC") || fUt.contains("SFCP") || fUt.contains("PD") || fUt.contains("FAST")))) {
+                    primary = (fUt != null && fUt.contains("PD")) ? "USB Power Delivery" : "Samsung AFC / Fast Charge";
                     addUnique(snap.protocolBadges, "Charge Rapide");
-                    if (fVmax >= 8_500_000L) addUnique(snap.protocolBadges, "HV " + Fmt.v1(fVmax));
+                    if (hvLive) addUnique(snap.protocolBadges, "HV " + Fmt.v1(snap.vInUv));
                 }
+            } else if (snap.hasLiveVbus && snap.vInUv >= 7_200_000L && (primary.isEmpty() || "USB Standard".equals(primary) || primary.contains("DCP"))) {
+                primary = "Charge Rapide HV (" + Fmt.v1(snap.vInUv) + ")";
+                addUnique(snap.protocolBadges, "Charge Rapide");
             }
 
             if (primary.isEmpty()) primary = "USB Standard";
@@ -1583,6 +1615,15 @@ public final class PowerCollector {
             } else if (line.startsWith("@BAT_LEARNED_MAH:")) {
                 long mah = parseLong(line.substring(17).trim(), 0);
                 if (mah >= 500 && mah <= 20000) cachedLearnedFullUah = mah * 1000L;
+            } else if (line.startsWith("@BAT_CYCLE:")) {
+                int cyc = (int) parseLong(line.substring(11).trim(), -1);
+                if (cyc > 0) cachedCycleCount = cyc;
+            } else if (line.startsWith("@BAT_DISCH_LVL:")) {
+                long dl = parseLong(line.substring(15).trim(), -1);
+                if (dl >= 100 && cachedCycleCount < 0) cachedCycleCount = (int) (dl / 100L);
+            } else if (line.startsWith("@BAT_ASOC:")) {
+                int asoc = (int) parseLong(line.substring(10).trim(), -1);
+                if (asoc >= 1 && asoc <= 100) cachedAsocPct = asoc;
             } else if (line.startsWith("@PD_REV:")) {
                 String rev = line.substring(8).trim();
                 if (!rev.isEmpty()) cachedPdRevision = rev;
