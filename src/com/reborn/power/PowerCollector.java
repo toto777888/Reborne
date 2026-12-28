@@ -1,0 +1,1727 @@
+package com.reborn.power;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.PowerManager;
+import android.os.SystemClock;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Universal 3-tier power telemetry collector (Root -> Shizuku -> Direct ASM Sysfs / Android API).
+ * Uses a single persistent shell pipe when elevated (zero fork overhead per tick) and delegates
+ * all physics/resistance/efficiency computations to the pure-Assembly NativeCore.
+ */
+public final class PowerCollector {
+    private static final String MARKER = "__REBORN_END__";
+
+    private static final String LOOP_SCRIPT =
+            "while read c;do " +
+            "if [ \"$c\" = D ];then " +
+            "for d in /sys/class/power_supply/*;do [ -e \"$d\" ]||continue;echo \"@CHIP:${d##*/}|$(readlink -f \"$d\" 2>/dev/null)|$(cat \"$d/device/name\" 2>/dev/null)|$(cat \"$d/device/modalias\" 2>/dev/null)\";done;" +
+            "for p in /sys/devices/platform/*/*/*/usb_power_delivery/pd* /sys/class/usb_power_delivery/pd*;do [ -d \"$p\" ]||continue;echo \"@PD_REV:$(cat \"$p/revision\" 2>/dev/null)\";" +
+            "for k in \"$p\"/source-capabilities/* \"$p\"/sink-capabilities/*;do [ -d \"$k\" ]||continue;echo \"@PD_CAP:${k##*/}|$(cat \"$k/voltage\" 2>/dev/null)|$(cat \"$k/maximum_current\" \"$k/operational_current\" 2>/dev/null|head -n1)\";done;done;" +
+            "echo \"@SOC:$(getprop ro.soc.manufacturer) $(getprop ro.soc.model) $(getprop ro.board.platform)\";" +
+            "[ ! -r /sys/class/power_supply/battery/charge_full ]&&LC=$(dumpsys batterystats --charged 2>/dev/null|grep -m1 -E 'Last learned|Estimated battery capacity:'|sed -E 's/[^0-9]*([0-9]+).*/\\1/')&&[ -n \"$LC\" ]&&echo \"@BAT_LEARNED_MAH:$LC\";" +
+            "echo " + MARKER + ";" +
+            "elif [ \"$c\" = R ];then " +
+            "for d in /sys/class/power_supply/*;do [ -r \"$d/uevent\" ]||continue;echo \"@PSY:${d##*/}\";cat \"$d/uevent\" 2>/dev/null;done;" +
+            "for f in resistance resistance_avg charge_details charging_speed charge_stage charge_limit constant_charge_current constant_charge_voltage;do [ -r /sys/class/power_supply/battery/$f ]&&echo \"@BAT_$f:$(head -n1 /sys/class/power_supply/battery/$f 2>/dev/null)\";done;" +
+            "for f in real_type pd_active quick_charge_type;do [ -r /sys/class/power_supply/usb/$f ]&&echo \"@USB_$f:$(head -n1 /sys/class/power_supply/usb/$f 2>/dev/null)\";done;" +
+            "[ -r /sys/class/power_supply/usb/device/non_compliant_reasons ]&&echo \"@USB_non_compliant:$(head -n1 /sys/class/power_supply/usb/device/non_compliant_reasons 2>/dev/null)\";" +
+            "echo " + MARKER + ";elif [ \"$c\" = Q ];then break;fi;done\n";
+
+    private static final String[] PUMP_KEYS = {
+            "pca946", "bq259", "sc855", "sc856", "sc857", "ln800", "nu210", "rt975",
+            "upm672", "div2", "cp_master", "cp_slave", "charge_pump", "charger_pump", "s2asl", "vooc"
+    };
+
+    private static final String[] CHIP_TABLE = {
+            "max77759tcpc", "Maxim MAX77759 TCPC",
+            "max77759chrg", "Maxim MAX77759 Charger",
+            "max77759", "Maxim MAX77759 PMIC",
+            "max77729", "Maxim MAX77729 PMIC",
+            "max77705", "Maxim MAX77705 PMIC",
+            "pca9468", "NXP PCA9468 (Direct PPS)",
+            "google,cpm", "Google CPM (Charging Power Mgr)",
+            "bq25980", "TI BQ25980 (Charge Pump)",
+            "bq25890", "TI BQ25890 Charger",
+            "sc8551", "Southchip SC8551 (2:1)",
+            "ln8000", "Lion Semi LN8000 (2:1)",
+            "mt6360", "MediaTek MT6360 PMIC",
+            "mt6375", "MediaTek MT6375 PMIC",
+            "pm8350", "Qualcomm PM8350B PMIC",
+            "smb1396", "Qualcomm SMB1396 Charge Pump",
+            "p9412", "Renesas / IDT P9412 (Qi 23W EPP)",
+            "p9415", "Renesas / IDT P9415 (Qi EPP)",
+            "p9418", "Renesas / IDT P9418 (Qi EPP)",
+            "p9221", "Renesas / IDT P9221 (Qi EPP)",
+            "p9222", "Renesas / IDT P9222 (Qi EPP)",
+            "p9382", "Renesas / IDT P9382 (Qi 30W)",
+            "stwlc98", "STMicro STWLC98 (Qi 50W EPP)",
+            "stwlc88", "STMicro STWLC88 (Qi 50W EPP)",
+            "stwlc68", "STMicro STWLC68 (Qi 15W EPP)",
+            "stwlc38", "STMicro STWLC38 (Qi 15W)",
+            "cps4038", "ConvenientPower CPS4038 (Qi 50W)",
+            "cps4035", "ConvenientPower CPS4035 (Qi 30W)",
+            "nu1619", "NuVolta NU1619 (Qi 15W)",
+            "nu1668", "NuVolta NU1668 (Qi 50W)",
+            "max20339", "Maxim MAX20339 (OVP USB-C)"
+    };
+
+    private final Context appCtx;
+    private final BatteryManager batteryManager;
+    private final PowerManager powerManager;
+    private final SubsystemEstimator subsystemEstimator;
+    private final HistoryStore historyStore;
+
+    private final long[] asmIn = new long[16];
+    private final long[] asmOut = new long[12];
+
+    // Persistent elevated pipe
+    private Process rootProc;
+    private ShizukuBridge.RemoteProc shizukuProc;
+    private OutputStream pipeOut;
+    private BufferedReader pipeIn;
+    private int activeMode = TelemetrySnapshot.MODE_ANDROID_API;
+    private boolean rootChecked = false;
+    private boolean rootAvailable = false;
+
+    // Cached hardware discovery
+    private final List<TelemetrySnapshot.ChipInfo> cachedChips = new ArrayList<>();
+    private String cachedPdRevision = "";
+    private final List<String> cachedPdProfiles = new ArrayList<>();
+    private String cachedSocString = "";
+    private long cachedLearnedFullUah = 0;
+    private long emaEstFullUah = 0;
+    private volatile boolean discoveryDone = false;
+    private volatile boolean discoveryInFlight = false;
+
+    // Resistance EMA & previous sample state
+    private long prevVInUv = 0;
+    private long prevIInUa = 0;
+    private long prevRInMohm = 0;
+    private long prevVBatUv = 0;
+    private long prevIBatUa = 0;
+    private long prevRBatMohm = 0;
+
+    // Rate & unit auto-detection
+    private int rateStartSoc = -1;
+    private long rateStartMs = 0;
+    private boolean batteryUsesMicroAmps = false;
+
+    // Throttle hysteresis + wall-clock debounce state (prevents intermittent blinking at any poll rate!)
+    private boolean throttledLatched = false;
+    private long throttleHitSinceMs = 0L;
+    private long throttleClearSinceMs = 0L;
+    private int latchedThrottlePct = 0;
+    private String latchedThrottleReason = "";
+    private long emaVInUv = 0;
+    private long emaIInUa = 0;
+
+    public PowerCollector(Context ctx) {
+        this.appCtx = ctx.getApplicationContext();
+        this.batteryManager = (BatteryManager) appCtx.getSystemService(Context.BATTERY_SERVICE);
+        this.powerManager = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
+        this.subsystemEstimator = new SubsystemEstimator(appCtx);
+        this.historyStore = HistoryStore.get(appCtx);
+        buildFallbackHardwareInfo();
+    }
+
+    public synchronized void resetElevation() {
+        closePipe();
+        discoveryDone = false;
+    }
+
+    public synchronized void close() {
+        closePipe();
+    }
+
+    private void closePipe() {
+        try { if (pipeOut != null) { pipeOut.write("Q\n".getBytes(StandardCharsets.US_ASCII)); pipeOut.flush(); } } catch (Throwable ignored) {}
+        try { if (pipeOut != null) pipeOut.close(); } catch (Throwable ignored) {}
+        try { if (pipeIn != null) pipeIn.close(); } catch (Throwable ignored) {}
+        if (rootProc != null) { try { rootProc.destroy(); } catch (Throwable ignored) {} }
+        if (shizukuProc != null) { try { shizukuProc.destroy(); } catch (Throwable ignored) {} }
+        pipeOut = null;
+        pipeIn = null;
+        rootProc = null;
+        shizukuProc = null;
+        activeMode = TelemetrySnapshot.MODE_ANDROID_API;
+    }
+
+    private boolean ensureElevatedPipe() {
+        if (pipeOut != null && pipeIn != null) {
+            if (activeMode == TelemetrySnapshot.MODE_ROOT && rootProc != null) return true;
+            if (activeMode == TelemetrySnapshot.MODE_SHIZUKU && shizukuProc != null && shizukuProc.isAlive()) return true;
+            closePipe();
+        }
+
+        // Tier 1: Root (only probe once unless reset)
+        if (!rootChecked) {
+            rootChecked = true;
+            rootAvailable = checkSuExists();
+        }
+        if (rootAvailable) {
+            try {
+                Process p = new ProcessBuilder("su", "-c", "sh").redirectErrorStream(false).start();
+                OutputStream os = p.getOutputStream();
+                BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.US_ASCII), 4096);
+                os.write(LOOP_SCRIPT.getBytes(StandardCharsets.US_ASCII));
+                os.write("D\n".getBytes(StandardCharsets.US_ASCII));
+                os.flush();
+                List<String> lines = readUntilMarker(br);
+                if (lines != null && !lines.isEmpty()) {
+                    rootProc = p;
+                    pipeOut = os;
+                    pipeIn = br;
+                    activeMode = TelemetrySnapshot.MODE_ROOT;
+                    parseDiscovery(lines);
+                    discoveryDone = true;
+                    return true;
+                }
+                p.destroy();
+            } catch (Throwable ignored) {
+                rootAvailable = false;
+            }
+        }
+
+        // Tier 2: Shizuku
+        if (ShizukuBridge.isReady()) {
+            try {
+                ShizukuBridge.RemoteProc rp = ShizukuBridge.newProcess(new String[]{"sh"});
+                if (rp != null) {
+                    OutputStream os = rp.stdin;
+                    BufferedReader br = new BufferedReader(new InputStreamReader(rp.stdout, StandardCharsets.US_ASCII), 4096);
+                    os.write(LOOP_SCRIPT.getBytes(StandardCharsets.US_ASCII));
+                    os.write("D\n".getBytes(StandardCharsets.US_ASCII));
+                    os.flush();
+                    List<String> lines = readUntilMarker(br);
+                    if (lines != null) {
+                        shizukuProc = rp;
+                        pipeOut = os;
+                        pipeIn = br;
+                        activeMode = (ShizukuBridge.getServerUid() == 0)
+                                ? TelemetrySnapshot.MODE_ROOT
+                                : TelemetrySnapshot.MODE_SHIZUKU;
+                        parseDiscovery(lines);
+                        discoveryDone = true;
+                        return true;
+                    }
+                    rp.destroy();
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        return false;
+    }
+
+    private boolean checkSuExists() {
+        String[] paths = {"/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su", "/data/adb/ksu/bin/su"};
+        for (String p : paths) {
+            if (new File(p).exists()) return true;
+        }
+        return false;
+    }
+
+    private List<String> sendCommand(String cmd) {
+        if (pipeOut == null || pipeIn == null) return null;
+        try {
+            pipeOut.write((cmd + "\n").getBytes(StandardCharsets.US_ASCII));
+            pipeOut.flush();
+            return readUntilMarker(pipeIn);
+        } catch (Throwable t) {
+            closePipe();
+            return null;
+        }
+    }
+
+    private List<String> readUntilMarker(BufferedReader br) {
+        List<String> lines = new ArrayList<>(96);
+        try {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (MARKER.equals(line)) return lines;
+                lines.add(line);
+                if (lines.size() > 600) break;
+            }
+        } catch (Throwable t) {
+            return null;
+        }
+        return null;
+    }
+
+    public synchronized TelemetrySnapshot sample() {
+        TelemetrySnapshot snap = new TelemetrySnapshot();
+        snap.timestampMs = SystemClock.elapsedRealtime();
+
+        // Always read universal Android BatteryManager + sticky broadcast first
+        Intent intent = appCtx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        int status = BatteryManager.BATTERY_STATUS_UNKNOWN;
+        int healthCode = BatteryManager.BATTERY_HEALTH_GOOD;
+        int plugged = 0;
+        if (intent != null) {
+            int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            if (level >= 0 && scale > 0) snap.socPercent = (level * 100) / scale;
+            int vMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0);
+            snap.vBatUv = vMv > 100000 ? vMv : vMv * 1000L;
+            snap.tempDeciC = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0);
+            status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
+            plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+            snap.pluggedType = plugged;
+            snap.plugged = (plugged != 0);
+            snap.statusStr = mapStatus(status);
+            healthCode = intent.getIntExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_GOOD);
+            snap.healthStr = mapHealth(healthCode);
+            String tech = intent.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY);
+            if (tech != null && !tech.isEmpty()) snap.techStr = tech;
+
+            // Hidden/standard negotiated max extras & Android 14+ cycle count
+            int maxChgV = intent.getIntExtra("max_charging_voltage", 0);
+            int maxChgI = intent.getIntExtra("max_charging_current", 0);
+            if (maxChgV > 0) snap.vInMaxUv = maxChgV > 100000 ? maxChgV : maxChgV * 1000L;
+            if (maxChgI > 0) snap.iInMaxUa = maxChgI > 50000 ? maxChgI : maxChgI * 1000L;
+            int cycExtra = intent.getIntExtra("android.os.extra.CYCLE_COUNT", -1);
+            if (cycExtra >= 0) snap.cycleCount = cycExtra;
+        }
+
+        if (batteryManager != null) {
+            long curNow = batteryManager.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+            long curAvg = batteryManager.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE);
+            long cc = batteryManager.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+            if (curNow != Long.MIN_VALUE && curNow != Integer.MIN_VALUE) {
+                snap.iBatUa = normalizeCurrentUa(curNow, status, plugged);
+            }
+            if (curAvg != Long.MIN_VALUE && curAvg != Integer.MIN_VALUE) {
+                snap.iBatAvgUa = normalizeCurrentUa(curAvg, status, plugged);
+            }
+            if (cc > 0) snap.chargeCounterUah = cc;
+        }
+
+        // Try elevated ADB Daemon (zero-Shizuku!) -> Root -> Shizuku
+        long rBatFgUohm = 0;
+        Map<String, Map<String, String>> psyMap = null;
+        Map<String, String> extraFields = new HashMap<>();
+
+        if (AdbBridge.isReady()) {
+            snap.privilegeMode = (AdbBridge.getUid() == 0)
+                    ? TelemetrySnapshot.MODE_ROOT
+                    : TelemetrySnapshot.MODE_ADB;
+            // Never block the very first live sample on hardware discovery — run asynchronously!
+            if (!discoveryDone && !discoveryInFlight) {
+                discoveryInFlight = true;
+                Thread dt = new Thread(() -> {
+                    try {
+                        String dRaw = AdbBridge.discover();
+                        if (dRaw != null && !dRaw.isEmpty()) {
+                            synchronized (PowerCollector.this) {
+                                parseDiscovery(splitLines(dRaw));
+                                discoveryDone = true;
+                            }
+                        }
+                    } finally {
+                        discoveryInFlight = false;
+                    }
+                }, "reborne-disc");
+                dt.setDaemon(true);
+                dt.start();
+            }
+            String liveRaw = AdbBridge.readLive();
+            if (liveRaw != null && !liveRaw.isEmpty()) {
+                psyMap = parsePowerSupplies(splitLines(liveRaw), extraFields);
+            }
+        } else if (ensureElevatedPipe()) {
+            snap.privilegeMode = activeMode;
+            List<String> lines = sendCommand("R");
+            if (lines != null && !lines.isEmpty()) {
+                psyMap = parsePowerSupplies(lines, extraFields);
+            }
+        }
+
+        if (psyMap != null && !psyMap.isEmpty()) {
+            rBatFgUohm = applySysfsMap(snap, psyMap, extraFields, status, healthCode);
+        } else {
+            // Tier 3: Try direct ASM syscalls to /sys/class/power_supply/ (works on permissive/older OEM ROMs!)
+            rBatFgUohm = tryDirectAsmSysfs(snap, status);
+            detectThrottling(snap, null, null, extraFields, status, healthCode);
+        }
+
+        // Universal Battery Health fallbacks (works even when SELinux blocks /sys/class/power_supply/battery)
+        if (snap.chargeDesignUah <= 0) {
+            long ppDesign = subsystemEstimator.getDesignCapacityUah();
+            if (ppDesign > 0) snap.chargeDesignUah = ppDesign;
+        }
+        if (snap.chargeFullUah <= 0) {
+            if (cachedLearnedFullUah > 0) {
+                snap.chargeFullUah = cachedLearnedFullUah;
+            } else if (snap.chargeCounterUah > 0 && snap.socPercent >= 15) {
+                long estFull = (snap.chargeCounterUah * 100L) / snap.socPercent;
+                boolean sane = (snap.chargeDesignUah <= 0)
+                        || (estFull >= (snap.chargeDesignUah * 40L) / 100L
+                            && estFull <= (snap.chargeDesignUah * 115L) / 100L);
+                if (sane) {
+                    emaEstFullUah = (emaEstFullUah == 0) ? estFull : ((emaEstFullUah * 7L + estFull) / 8L);
+                    snap.chargeFullUah = emaEstFullUah;
+                }
+            }
+        }
+
+        // If still no live VBUS but plugged, fall back to negotiated max voltage for display
+        if (!snap.hasLiveVbus && snap.plugged) {
+            if (snap.vInMaxUv > 0) snap.vInUv = snap.vInMaxUv;
+            else snap.vInUv = 5_000_000L;
+        }
+
+        // Reset input resistance memory when unplugged or switching PD/QC voltage tier (e.g. 5V <-> 9V)
+        if (!snap.plugged || (prevVInUv > 0 && snap.vInUv > 0 && Math.abs(snap.vInUv - prevVInUv) > 1_200_000L)) {
+            prevVInUv = 0;
+            prevIInUa = 0;
+            prevRInMohm = 0;
+        }
+
+        // In variable-voltage PPS mode, vInMaxUv is the APDO ceiling (e.g. 11V), NOT open-circuit VBUS,
+        // so pass 0 for vInMaxUv into ASM rIn drop fallback (only dynamic dV/dI is valid on PPS).
+        boolean ppsMode = snap.activeProtocol.contains("PPS")
+                || snap.protocolBadges.contains("Charge Directe (2:1)")
+                || snap.protocolBadges.contains("PD PPS Actif");
+
+        // Invoke Pure-Assembly Fixed-Point Physics Engine!
+        asmIn[0] = snap.vInUv;
+        asmIn[1] = Math.max(0L, snap.iInUa);
+        asmIn[2] = ppsMode ? 0L : snap.vInMaxUv;
+        asmIn[3] = snap.vChgUv;
+        asmIn[4] = Math.max(0L, snap.iChgUa);
+        asmIn[5] = snap.vBatUv;
+        asmIn[6] = snap.iBatUa;
+        asmIn[7] = snap.vOcvUv;
+        asmIn[8] = rBatFgUohm;
+        asmIn[9] = prevVInUv;
+        asmIn[10] = prevIInUa;
+        asmIn[11] = prevRInMohm;
+        asmIn[12] = prevVBatUv;
+        asmIn[13] = prevIBatUa;
+        asmIn[14] = prevRBatMohm;
+        asmIn[15] = (snap.plugged ? 1L : 0L) | (snap.hasLiveVbus ? 2L : 0L);
+
+        NativeCore.computeTelemetry(asmIn, asmOut);
+
+        snap.pInMw = asmOut[0];
+        snap.pChgMw = asmOut[1];
+        snap.pBatMw = asmOut[2];
+        snap.pSysMw = asmOut[3];
+        snap.pBatOutMw = asmOut[4];
+        snap.pLossMw = asmOut[5];
+        snap.effPmicPermille = asmOut[6];
+        snap.effGlobalPermille = asmOut[7];
+        snap.rInMohm = asmOut[8];
+        snap.rInMethod = (int) asmOut[9];
+        snap.rBatMohm = asmOut[10];
+        snap.rBatMethod = (int) asmOut[11];
+        snap.pSysEstimated = snap.plugged && !snap.hasBuckOutput && snap.pInMw > 0;
+
+        // Live Subsystem Estimation + Physics-Consistent Power Reconciliation!
+        // Only trust ASM's snap.pSysMw directly for scaling when unplugged or when a verified buck-output sensor exists.
+        boolean isUnpluggedDischarging = !snap.plugged && snap.pBatOutMw > 0;
+        long knownSysMw = (!snap.plugged || snap.hasBuckOutput) ? snap.pSysMw : 0L;
+        snap.subsystems = subsystemEstimator.estimate(snap.vBatUv, knownSysMw, isUnpluggedDischarging);
+        long modelSysMw = snap.subsystems != null ? snap.subsystems.totalMw : 0L;
+
+        // Nominal PMIC conversion efficiency by charger topology:
+        // - 2:1 Direct Charge Pump (USB-PD PPS, e.g. PCA9468): ~96%
+        // - High-Voltage Buck (9V/12V/15V/20V PD / QC): ~90%
+        // - Standard 5V Buck: ~91%
+        boolean isDirectPps = snap.activeProtocol.contains("PPS")
+                || snap.protocolBadges.contains("Charge Directe (2:1)")
+                || snap.protocolBadges.contains("PD PPS Actif");
+        long nomEffPct = isDirectPps ? 96L : (snap.vInUv >= 7_500_000L ? 90L : 91L);
+
+        if (snap.plugged && snap.pInMw <= 50L && snap.pBatOutMw < 150L) {
+            long pSys = Math.max(250L, modelSysMw);
+            long effPct = (snap.vInUv >= 7_500_000L || snap.vInMaxUv >= 8_500_000L) ? 90L : 89L;
+            applyReconstructedPower(snap, Math.max(0L, snap.pBatMw) + pSys, pSys, effPct, true);
+        } else if (snap.plugged && snap.pBatMw > 250L && snap.pInMw < snap.pBatMw + 150L) {
+            long pSys = Math.max(250L, modelSysMw);
+            applyReconstructedPower(snap, snap.pBatMw + pSys, pSys, nomEffPct, false);
+        } else if (snap.plugged && !snap.hasBuckOutput && snap.pInMw > 100L) {
+            long maxPlausibleSysMw = Math.max(5_000L, modelSysMw * 3L + 2_000L);
+            long pBatPos = Math.max(0L, snap.pBatMw);
+            long rawSysImplied = (snap.pInMw * nomEffPct + 50L) / 100L - pBatPos;
+            if (rawSysImplied > maxPlausibleSysMw && snap.vInUv > snap.vBatUv + 1_200_000L && snap.vBatUv > 2_500_000L) {
+                long pOutIfBatSide = (snap.vBatUv / 1000L) * (snap.iInUa / 1000L) / 1000L;
+                long pSysIfBatSide = pOutIfBatSide - pBatPos;
+                if (pOutIfBatSide >= pBatPos + 150L && pSysIfBatSide <= maxPlausibleSysMw) {
+                    applyReconstructedPower(snap, pOutIfBatSide, Math.max(0L, pSysIfBatSide), nomEffPct, false);
+                } else {
+                    long pSys = Math.max(250L, modelSysMw);
+                    applyReconstructedPower(snap, pBatPos + pSys, pSys, nomEffPct, false);
+                }
+            } else {
+                long pBuckNom = (snap.pInMw * nomEffPct + 50L) / 100L;
+                long pSysFromIn = pBuckNom - snap.pBatMw;
+                long minRealisticSys = Math.max(150L, (modelSysMw * 30L) / 100L);
+                if (snap.pBatMw <= 0 || pSysFromIn >= minRealisticSys) {
+                    snap.pChgMw = pBuckNom;
+                    snap.pSysMw = Math.max(0L, pSysFromIn);
+                    snap.pLossMw = Math.max(0L, snap.pInMw - pBuckNom);
+                    snap.effPmicPermille = nomEffPct * 10L;
+                    snap.pSysEstimated = true;
+                } else {
+                    long maxEffPct = isDirectPps ? 97L : 93L;
+                    long pBuckAdj = Math.min((snap.pInMw * maxEffPct) / 100L, snap.pBatMw + Math.max(250L, modelSysMw));
+                    if (pBuckAdj > snap.pBatMw) {
+                        snap.pChgMw = pBuckAdj;
+                        snap.pSysMw = pBuckAdj - snap.pBatMw;
+                        snap.pLossMw = Math.max(0L, snap.pInMw - pBuckAdj);
+                        snap.effPmicPermille = Math.min(maxEffPct * 10L, (pBuckAdj * 1000L + snap.pInMw / 2L) / snap.pInMw);
+                        snap.pSysEstimated = true;
+                    }
+                }
+            }
+            if (snap.pSysMw > 0) {
+                snap.subsystems = subsystemEstimator.estimate(snap.vBatUv, snap.pSysMw, false);
+            }
+        }
+
+        // Compute NVDC System Rail Voltage (V_SYS):
+        // - Unplugged (BATT-FET closed, Rds~20mOhm): V_SYS ≈ V_BAT directly
+        // - Plugged (NVDC Buck): V_SYS ≈ max(3.60V, V_BAT + 50mV) (or V_BAT + 80mV on 2S dual-cell)
+        if (snap.vSysUv <= 0 && snap.vBatUv > 0) {
+            if (!snap.plugged) {
+                snap.vSysUv = snap.vBatUv;
+                snap.vSysMeasured = true;
+            } else {
+                boolean is2S = snap.vBatUv > 6_000_000L;
+                snap.vSysUv = is2S ? (snap.vBatUv + 80_000L) : Math.max(3_600_000L, snap.vBatUv + 50_000L);
+                snap.vSysMeasured = false;
+            }
+        }
+
+        // Persist ultra-compact 24-byte ring-buffer history (1-min aggregated, <= 240 KB max!)
+        historyStore.recordTick(snap);
+
+        // Update EMA & previous sample state (only with real hardware VBUS current, not reconstructed bypass)
+        if (snap.hasLiveVbus && !snap.pInEstimated && snap.vInUv > 0 && snap.iInUa > 0) {
+            prevVInUv = snap.vInUv;
+            prevIInUa = snap.iInUa;
+            if (snap.rInMethod == 1 && snap.rInMohm > 0) prevRInMohm = snap.rInMohm;
+        }
+        if (snap.vBatUv > 0) {
+            prevVBatUv = snap.vBatUv;
+            prevIBatUa = snap.iBatUa;
+            if (snap.rBatMethod == 3 && snap.rBatMohm > 0) prevRBatMohm = snap.rBatMohm;
+        }
+
+        // Charging rate (%/h) and ETA
+        computeChargeRateAndEta(snap);
+
+        // Fallback protocols if sysfs didn't populate them
+        if (snap.protocolBadges.isEmpty()) {
+            populateFallbackProtocols(snap);
+        }
+
+        // Attach discovered chips (and update battery summary chip)
+        snap.chips.addAll(cachedChips);
+        if (snap.pdRevision.isEmpty()) snap.pdRevision = cachedPdRevision;
+        if (snap.pdProfiles.isEmpty()) snap.pdProfiles.addAll(cachedPdProfiles);
+
+        return snap;
+    }
+
+    private long tryDirectAsmSysfs(TelemetrySnapshot snap, int status) {
+        boolean anyRead = false;
+        long rBatFg = 0;
+
+        boolean wlc = (snap.pluggedType & BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0;
+        String[] usbBases = wlc
+                ? new String[]{"/sys/class/power_supply/wireless/", "/sys/class/power_supply/wlc/", "/sys/class/power_supply/dc/"}
+                : new String[]{"/sys/class/power_supply/usb/", "/sys/class/power_supply/ac/", "/sys/class/power_supply/dc/"};
+        for (String base : usbBases) {
+            long online = NativeCore.readSysfsLong(base + "online");
+            if (online == 1) {
+                anyRead = true;
+                long v = NativeCore.readSysfsLong(base + "voltage_now");
+                long i = NativeCore.readSysfsLong(base + "current_now");
+                long vmax = NativeCore.readSysfsLong(base + "voltage_max");
+                long imax = NativeCore.readSysfsLong(base + "current_max");
+                long ilim = NativeCore.readSysfsLong(base + "input_current_limit");
+                if (v != NativeCore.SYSFS_ERR && v > 0) {
+                    snap.vInUv = normalizeVoltageUv(v);
+                    snap.hasLiveVbus = true;
+                }
+                if (i != NativeCore.SYSFS_ERR && i >= 0) {
+                    snap.iInUa = normalizeUnsignedCurrentUa(i);
+                    snap.hasLiveInputCurrent = true;
+                }
+                if (vmax != NativeCore.SYSFS_ERR && vmax > 0) snap.vInMaxUv = normalizeVoltageUv(vmax);
+                if (imax != NativeCore.SYSFS_ERR && imax > 0) snap.iInMaxUa = normalizeUnsignedCurrentUa(imax);
+                if (ilim != NativeCore.SYSFS_ERR && ilim > 0) snap.iInputLimitUa = normalizeUnsignedCurrentUa(ilim);
+                break;
+            }
+        }
+
+        long fgR = NativeCore.readSysfsLong("/sys/class/power_supply/battery/resistance");
+        if (fgR != NativeCore.SYSFS_ERR && fgR > 0) {
+            rBatFg = fgR;
+            anyRead = true;
+        }
+        long ocv = NativeCore.readSysfsLong("/sys/class/power_supply/battery/voltage_ocv");
+        if (ocv != NativeCore.SYSFS_ERR && ocv > 0) {
+            snap.vOcvUv = normalizeVoltageUv(ocv);
+            anyRead = true;
+        }
+        long cfull = NativeCore.readSysfsLong("/sys/class/power_supply/battery/charge_full");
+        if (cfull != NativeCore.SYSFS_ERR && cfull > 0) {
+            snap.chargeFullUah = cfull;
+            anyRead = true;
+        }
+        long cdes = NativeCore.readSysfsLong("/sys/class/power_supply/battery/charge_full_design");
+        if (cdes != NativeCore.SYSFS_ERR && cdes > 0) snap.chargeDesignUah = cdes;
+
+        long cyc = NativeCore.readSysfsLong("/sys/class/power_supply/battery/cycle_count");
+        if (cyc != NativeCore.SYSFS_ERR && cyc >= 0) snap.cycleCount = (int) cyc;
+
+        if (anyRead) {
+            snap.privilegeMode = TelemetrySnapshot.MODE_SYSFS_DIRECT;
+        }
+        return rBatFg;
+    }
+
+    private Map<String, Map<String, String>> parsePowerSupplies(List<String> lines, Map<String, String> extra) {
+        Map<String, Map<String, String>> result = new LinkedHashMap<>();
+        Map<String, String> current = null;
+        for (String line : lines) {
+            if (line.startsWith("@PSY:")) {
+                String name = line.substring(5).trim();
+                current = new HashMap<>();
+                result.put(name, current);
+            } else if (line.startsWith("@BAT_") || line.startsWith("@USB_") || line.startsWith("@THERM_")) {
+                int idx = line.indexOf(':');
+                if (idx > 0) extra.put(line.substring(1, idx), line.substring(idx + 1).trim());
+            } else if (current != null) {
+                int eq = line.indexOf('=');
+                if (eq > 0) {
+                    current.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+                }
+            }
+        }
+        return result;
+    }
+
+    private long applySysfsMap(TelemetrySnapshot snap, Map<String, Map<String, String>> psyMap,
+                               Map<String, String> extra, int androidStatus, int healthCode) {
+        long rBatFgUohm = 0;
+
+        // 1. Battery & Fuel Gauge
+        Map<String, String> bat = psyMap.get("battery");
+        Map<String, String> fg = firstPresent(psyMap, "maxfg", "bms", "fg", "max1720x", "qcom_fg", "mtk_gauge");
+        Map<String, String> batSrc = bat != null ? bat : fg;
+
+        if (batSrc != null) {
+            long v = parseLong(batSrc.get("POWER_SUPPLY_VOLTAGE_NOW"), 0);
+            if (v > 0) snap.vBatUv = normalizeVoltageUv(v);
+            long ocv = parseLong(batSrc.get("POWER_SUPPLY_VOLTAGE_OCV"), 0);
+            if (ocv <= 0 && fg != null) ocv = parseLong(fg.get("POWER_SUPPLY_VOLTAGE_OCV"), 0);
+            if (ocv > 0) snap.vOcvUv = normalizeVoltageUv(ocv);
+
+            String stStr = batSrc.get("POWER_SUPPLY_STATUS");
+            if (stStr != null && !stStr.isEmpty()) {
+                snap.statusStr = translateStatus(stStr);
+            }
+            int effStatus = androidStatus;
+            if ("Charging".equalsIgnoreCase(stStr)) effStatus = BatteryManager.BATTERY_STATUS_CHARGING;
+            else if ("Discharging".equalsIgnoreCase(stStr)) effStatus = BatteryManager.BATTERY_STATUS_DISCHARGING;
+            else if ("Full".equalsIgnoreCase(stStr)) effStatus = BatteryManager.BATTERY_STATUS_FULL;
+
+            long iNow = parseLong(batSrc.get("POWER_SUPPLY_CURRENT_NOW"), Long.MIN_VALUE);
+            if (iNow != Long.MIN_VALUE) {
+                snap.iBatUa = normalizeCurrentUa(iNow, effStatus, snap.pluggedType);
+            }
+            long iAvg = parseLong(batSrc.get("POWER_SUPPLY_CURRENT_AVG"), Long.MIN_VALUE);
+            if (iAvg != Long.MIN_VALUE) {
+                snap.iBatAvgUa = normalizeCurrentUa(iAvg, effStatus, snap.pluggedType);
+            }
+
+            long cap = parseLong(batSrc.get("POWER_SUPPLY_CAPACITY"), -1);
+            if (cap >= 0 && cap <= 100) snap.socPercent = (int) cap;
+            long temp = parseLong(batSrc.get("POWER_SUPPLY_TEMP"), Long.MIN_VALUE);
+            if (temp != Long.MIN_VALUE) snap.tempDeciC = (int) temp;
+            long cc = parseLong(batSrc.get("POWER_SUPPLY_CHARGE_COUNTER"), 0);
+            if (cc > 0) snap.chargeCounterUah = cc;
+            long cf = parseLong(batSrc.get("POWER_SUPPLY_CHARGE_FULL"), 0);
+            if (cf > 0) snap.chargeFullUah = cf;
+            long cfd = parseLong(batSrc.get("POWER_SUPPLY_CHARGE_FULL_DESIGN"), 0);
+            if (cfd > 0) snap.chargeDesignUah = cfd;
+            long cyc = parseLong(batSrc.get("POWER_SUPPLY_CYCLE_COUNT"), -1);
+            if (cyc >= 0) snap.cycleCount = (int) cyc;
+            String tech = batSrc.get("POWER_SUPPLY_TECHNOLOGY");
+            if (tech != null && !tech.isEmpty()) snap.techStr = tech;
+        }
+
+        // Fuel gauge resistance
+        long rInst = parseLong(extra.get("BAT_resistance"), 0);
+        long rAvg = parseLong(extra.get("BAT_resistance_avg"), 0);
+        if (rInst > 0) rBatFgUohm = rInst;
+        else if (rAvg > 0) rBatFgUohm = rAvg;
+
+        // 2. Active Input Source (USB / Wireless / Direct Charge / AC)
+        // Determine wireless charging FIRST so Qi EPP (which uses dc/WCIN and sometimes 2:1 pump) NEVER gets misclassified as USB!
+        Map<String, String> usbPsy = psyMap.get("usb");
+        Map<String, String> dcPsy = psyMap.get("dc");
+        Map<String, String> wlcPsy = firstPresent(psyMap, "wireless", "wlc");
+        boolean usbOnline = usbPsy != null && "1".equals(usbPsy.get("POWER_SUPPLY_ONLINE"));
+        boolean dcOnline = dcPsy != null && "1".equals(dcPsy.get("POWER_SUPPLY_ONLINE"));
+        boolean wlcOnline = wlcPsy != null && "1".equals(wlcPsy.get("POWER_SUPPLY_ONLINE"));
+        String batDetailsRaw = extra.get("BAT_charge_details");
+        boolean detailsWireless = batDetailsRaw != null && (batDetailsRaw.contains("WLC") || batDetailsRaw.contains("WIRELESS"));
+        boolean wiredBit = (snap.pluggedType & (BatteryManager.BATTERY_PLUGGED_AC | BatteryManager.BATTERY_PLUGGED_USB)) != 0;
+        boolean wirelessBit = (snap.pluggedType & BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0;
+        boolean isWireless = (wirelessBit && !wiredBit)
+                || (!usbOnline && (wlcOnline || dcOnline || detailsWireless));
+        if (isWireless && snap.pluggedType == 0) snap.pluggedType = BatteryManager.BATTERY_PLUGGED_WIRELESS;
+
+        Map<String, String> activeInput = null;
+        String activeInputName = "";
+        String[] inputOrder = isWireless
+                ? new String[]{"wireless", "wlc", "dc"}
+                : new String[]{"usb", "pca9468-mains", "ac", "mains", "pc_port", "dc", "wireless", "wlc"};
+        for (String name : inputOrder) {
+            Map<String, String> m = psyMap.get(name);
+            if (m != null && "1".equals(m.get("POWER_SUPPLY_ONLINE"))) {
+                long v = parseLong(m.get("POWER_SUPPLY_VOLTAGE_NOW"), 0);
+                if (activeInput == null || v > 0) {
+                    activeInput = m;
+                    activeInputName = name;
+                    if (v > 0) break;
+                }
+            }
+        }
+        // Fallback: scan any psy with matching type and ONLINE=1
+        if (activeInput == null) {
+            for (Map.Entry<String, Map<String, String>> e : psyMap.entrySet()) {
+                Map<String, String> m = e.getValue();
+                String t = m.get("POWER_SUPPLY_TYPE");
+                if (!"1".equals(m.get("POWER_SUPPLY_ONLINE")) || t == null) continue;
+                if (isWireless) {
+                    if (t.equalsIgnoreCase("Wireless") || "dc".equals(e.getKey())) {
+                        activeInput = m;
+                        activeInputName = e.getKey();
+                        break;
+                    }
+                } else if (t.contains("USB") || t.equalsIgnoreCase("Mains") || t.equalsIgnoreCase("Wireless")) {
+                    activeInput = m;
+                    activeInputName = e.getKey();
+                    break;
+                }
+            }
+        }
+
+        // Fallback 2: cable/pad present (e.g. 100% full / Not charging / paused) with ONLINE=0 but PRESENT=1
+        if (activeInput == null) {
+            for (String name : inputOrder) {
+                Map<String, String> m = psyMap.get(name);
+                if (m != null && "1".equals(m.get("POWER_SUPPLY_PRESENT"))) {
+                    activeInput = m;
+                    activeInputName = name;
+                    break;
+                }
+            }
+        }
+
+        if (activeInput != null) {
+            boolean isOnline = "1".equals(activeInput.get("POWER_SUPPLY_ONLINE"));
+            if (isOnline) snap.plugged = true;
+            long vIn = parseLong(activeInput.get("POWER_SUPPLY_VOLTAGE_NOW"), 0);
+            String rawIIn = activeInput.get("POWER_SUPPLY_CURRENT_NOW");
+            if (rawIIn == null) rawIIn = activeInput.get("POWER_SUPPLY_INPUT_CURRENT_NOW");
+            long iIn = parseLong(rawIIn, -1);
+            long vMax = parseLong(activeInput.get("POWER_SUPPLY_VOLTAGE_MAX"), 0);
+            long iMax = parseLong(activeInput.get("POWER_SUPPLY_CURRENT_MAX"), 0);
+            long iLim = parseLong(activeInput.get("POWER_SUPPLY_INPUT_CURRENT_LIMIT"), 0);
+
+            if (vIn > 0) {
+                snap.vInUv = normalizeVoltageUv(vIn);
+                snap.hasLiveVbus = true;
+            }
+            if (rawIIn != null && iIn >= 0) {
+                snap.hasLiveInputCurrent = true;
+                snap.iInUa = normalizeUnsignedCurrentUa(iIn);
+            }
+            if (vMax > 0) snap.vInMaxUv = normalizeVoltageUv(vMax);
+            if (iMax > 0) snap.iInMaxUa = normalizeUnsignedCurrentUa(iMax);
+            if (iLim > 0) snap.iInputLimitUa = normalizeUnsignedCurrentUa(iLim);
+
+            // Detect true hardware AICL clamping:
+            // Must have input_current_limit < current_max AND actual input current pressed against the limit
+            // (>= 82% of iInputLimitUa — e.g., drawing 777mA on a 2000mA limit is NOT being throttled!)
+            // AND real VBUS drop (>= 200mV below nominal).
+            boolean aiclActuallyPinned = snap.hasLiveInputCurrent
+                    && snap.iInUa >= (snap.iInputLimitUa * 82L) / 100L
+                    && snap.iInUa <= snap.iInputLimitUa + 150_000L;
+            boolean vbusHasDrop = snap.hasLiveVbus && snap.vInMaxUv > 0 && snap.vInUv <= snap.vInMaxUv - 200_000L;
+            if (isOnline && snap.iInputLimitUa > 0 && snap.iInMaxUa > 0
+                    && snap.iInputLimitUa < snap.iInMaxUa - 100_000L && aiclActuallyPinned && vbusHasDrop) {
+                snap.aiclActive = true;
+            }
+        }
+
+        // 3. Universal Direct Charge Pump (2:1 / 4:1 PPS/VOOC across Pixel, Qualcomm, Xiaomi, Samsung, MTK, OnePlus) + Buck Output Stage
+        Map<String, String> ppsActive = psyMap.get("gcpm_pps");
+        boolean ppsOnline = ppsActive != null && "1".equals(ppsActive.get("POWER_SUPPLY_ONLINE"));
+        List<Map<String, String>> activePumps = new ArrayList<>();
+        for (Map.Entry<String, Map<String, String>> e : psyMap.entrySet()) {
+            if ("1".equals(e.getValue().get("POWER_SUPPLY_ONLINE")) && isPumpPsy(e.getKey())) {
+                activePumps.add(e.getValue());
+            }
+        }
+        boolean directPumpOn = ppsOnline || !activePumps.isEmpty();
+
+        // When a Direct Charge Pump is active, usb/current_now on many PMICs (Pixel max77759, QCOM SMB, etc.)
+        // only measures the auxiliary system-buck path while bulk charging current flows through the charge pump(s)!
+        if (directPumpOn && snap.plugged) {
+            if (ppsOnline) {
+                long vPps = normalizeVoltageUv(parseLong(ppsActive.get("POWER_SUPPLY_VOLTAGE_NOW"), 0));
+                if (vPps > 5_500_000L && (!snap.hasLiveVbus || snap.vInUv < 5_500_000L)) {
+                    snap.vInUv = vPps;
+                    snap.hasLiveVbus = true;
+                }
+            }
+            for (Map<String, String> pm : activePumps) {
+                long vP = normalizeVoltageUv(parseLong(pm.get("POWER_SUPPLY_VOLTAGE_NOW"), 0));
+                if (vP > 5_500_000L && (!snap.hasLiveVbus || snap.vInUv < 5_500_000L)) {
+                    snap.vInUv = vP;
+                    snap.hasLiveVbus = true;
+                }
+            }
+            long pBatRawMw = snap.iBatUa > 0 ? ((snap.vBatUv / 1000L) * (snap.iBatUa / 1000L) / 1000L) : 0L;
+            long vBus = snap.vInUv;
+            if (pBatRawMw > 500L && vBus > 4_000_000L) {
+                // Evaluate candidate input currents without EVER double-counting or confusing I_out (at V_bat) with I_in (at V_bus)!
+                long targetInUa = ((pBatRawMw + 1_300L) * 1_045_000_000L) / vBus; // ~ (P_bat + 1.3W) / 0.957 / V_bus
+                long minValidUa = (pBatRawMw * 1_010_000_000L) / vBus;
+                long iUsb = snap.iInUa;
+                long iPps = ppsOnline ? normalizeUnsignedCurrentUa(parseLong(ppsActive.get("POWER_SUPPLY_CURRENT_NOW"), 0)) : 0L;
+                long sumPumpIn = 0L;
+                long sumPumpOutToIn = 0L;
+                for (Map<String, String> pm : activePumps) {
+                    String rawC = pm.get("POWER_SUPPLY_CURRENT_NOW");
+                    if (rawC == null) rawC = pm.get("POWER_SUPPLY_INPUT_CURRENT_NOW");
+                    long c = normalizeUnsignedCurrentUa(parseLong(rawC, 0));
+                    if (c < 50_000L) continue;
+                    long v = normalizeVoltageUv(parseLong(pm.get("POWER_SUPPLY_VOLTAGE_NOW"), 0));
+                    sumPumpIn += c;
+                    sumPumpOutToIn += (v > 2_500_000L && v < vBus - 1_500_000L)
+                            ? (c * v) / vBus
+                            : ((snap.vBatUv > 2_500_000L && vBus > snap.vBatUv + 1_500_000L) ? (c * snap.vBatUv) / vBus : c);
+                }
+
+                long iUsbOutToIn = (snap.vBatUv > 2_500_000L && vBus > snap.vBatUv + 1_500_000L)
+                        ? (iUsb * snap.vBatUv) / vBus : iUsb;
+                long iPpsOutToIn = (snap.vBatUv > 2_500_000L && vBus > snap.vBatUv + 1_500_000L)
+                        ? (iPps * snap.vBatUv) / vBus : iPps;
+
+                // Only allow summing (iUsb + pump) when iUsb is small (< 600mA, i.e., auxiliary system buck only!)
+                boolean usbIsAuxOnly = (iUsb < 600_000L);
+                long[] cands = {
+                        iUsb,
+                        iUsbOutToIn,
+                        iPps,
+                        iPpsOutToIn,
+                        sumPumpIn,
+                        sumPumpOutToIn,
+                        usbIsAuxOnly && iPps > 0 ? (iUsb + iPps) : 0L,
+                        usbIsAuxOnly && iPpsOutToIn > 0 ? (iUsb + iPpsOutToIn) : 0L,
+                        usbIsAuxOnly && sumPumpIn > 0 ? (iUsb + sumPumpIn) : 0L,
+                        usbIsAuxOnly && sumPumpOutToIn > 0 ? (iUsb + sumPumpOutToIn) : 0L
+                };
+
+                long bestUa = iUsb;
+                long bestErr = Long.MAX_VALUE;
+                for (long cand : cands) {
+                    if (cand < minValidUa) continue;
+                    long err = Math.abs(cand - targetInUa);
+                    if (err < bestErr) {
+                        bestErr = err;
+                        bestUa = cand;
+                    }
+                }
+                if (bestErr != Long.MAX_VALUE) {
+                    snap.iInUa = bestUa;
+                    snap.hasLiveInputCurrent = true;
+                }
+            }
+        }
+
+        Map<String, String> buck = directPumpOn
+                ? firstOnline(psyMap, "gcpm", "pca9468-mains", "main-charger", "charger", "mtk-master-charger", "mt6360_chg", "mt6375-chg")
+                : firstOnline(psyMap, "main-charger", "gcpm", "charger", "mtk-master-charger", "mt6360_chg", "mt6375-chg");
+        if (buck != null && snap.plugged) {
+            long vChg = normalizeVoltageUv(parseLong(buck.get("POWER_SUPPLY_VOLTAGE_NOW"), 0));
+            long iChg = normalizeUnsignedCurrentUa(parseLong(buck.get("POWER_SUPPLY_CURRENT_NOW"), 0));
+            // If buck exposes a distinct NVDC V_SYS voltage strictly above V_bat while charging, record as real measured V_SYS
+            if (vChg > 2_800_000L && vChg < 9_500_000L && vChg >= snap.vBatUv + 15_000L && vChg < snap.vBatUv + 500_000L) {
+                snap.vSysUv = vChg;
+                snap.vSysMeasured = true;
+            }
+            if (vChg <= 0) vChg = snap.vBatUv; // gcpm reports at V_sys ≈ V_bat
+            if (vChg > 0 && iChg > 0 && !directPumpOn) {
+                // CRITICAL PHYSICS CHECK: On Pixel (max77759) & several PMICs, main-charger/CURRENT_NOW
+                // actually reports INPUT current (I_CHGIN at 9V!) while VOLTAGE_NOW reports V_bat (4.3V!).
+                // On phones with a TRUE buck output sensor, I_buck_out != I_in (at 9V, I_out ≈ 1.9 * I_in)
+                // and P_buck_out >= P_bat with 72%-98% efficiency -> automatically accepted as measured!
+                boolean buckReportsInputCurr = false;
+                if (snap.hasLiveVbus && snap.hasLiveInputCurrent && snap.vInUv > 0 && snap.iInUa > 50_000L) {
+                    boolean hvInput = snap.vInUv > snap.vBatUv + 1_200_000L;
+                    boolean exactSameRegister = (iChg == snap.iInUa);
+                    boolean sameAsInputCurr = Math.abs(iChg - snap.iInUa) <= Math.max(40_000L, snap.iInUa / 12L);
+                    long pInEst = (snap.vInUv / 1000L) * (snap.iInUa / 1000L) / 1000L;
+                    long pChgEst = (vChg / 1000L) * (iChg / 1000L) / 1000L;
+                    long pBatEst = snap.iBatUa > 0 ? ((snap.vBatUv / 1000L) * (snap.iBatUa / 1000L) / 1000L) : 0L;
+                    boolean belowBat = pBatEst > 300L && pChgEst < pBatEst - 100L;
+                    boolean bogusEff = pInEst > 1200L && (pChgEst * 100L < pInEst * 72L || pChgEst > pInEst + 300L);
+                    if ((hvInput && sameAsInputCurr) || exactSameRegister || belowBat || bogusEff) {
+                        buckReportsInputCurr = true;
+                    }
+                }
+                if (!buckReportsInputCurr) {
+                    snap.vChgUv = vChg;
+                    snap.iChgUa = iChg;
+                    snap.hasBuckOutput = true;
+                }
+            }
+            String ct = buck.get("POWER_SUPPLY_CHARGE_TYPE");
+            if (ct != null && !ct.isEmpty() && !"N/A".equals(ct)) snap.chargeType = ct;
+        }
+
+        // 4. Parse Live Per-Chip Thermal Sensors (from ThermalHAL + direct charge-pump sysfs temp)
+        parseChipTemperatures(snap, psyMap, extra);
+
+        // 5. Protocol Detection (USB Type, PD, PPS, QC/HVDCP, Wireless, AICL)
+        detectProtocolsFromSysfs(snap, psyMap, activeInput, activeInputName, extra, isWireless);
+
+        // 6. Charger & OS ThermalHAL Throttling Detection (strictly excluding end-of-charge CV battery taper)
+        detectThrottling(snap, psyMap, activeInput, extra, androidStatus, healthCode);
+
+        return rBatFgUohm;
+    }
+
+    private void parseChipTemperatures(TelemetrySnapshot snap, Map<String, Map<String, String>> psyMap,
+                                       Map<String, String> extra) {
+        String raw = extra.get("THERM_CHIPS");
+        if (raw != null && !raw.isEmpty()) {
+            for (String item : raw.split(",")) {
+                int eq = item.indexOf('=');
+                if (eq <= 0) continue;
+                String k = item.substring(0, eq).trim();
+                float v;
+                try { v = Float.parseFloat(item.substring(eq + 1).trim()); } catch (Throwable t) { continue; }
+                if (v < -30f || v > 140f) continue;
+                switch (k) {
+                    case "cpu": snap.tempCpuC = v; break;
+                    case "gpu": snap.tempGpuC = v; break;
+                    case "tpu": snap.tempTpuC = v; break;
+                    case "pmic": snap.tempPmicC = v; break;
+                    case "pump": snap.tempPumpC = v; break;
+                    case "qi": snap.tempQiC = v; break;
+                    case "skin": snap.tempSkinC = v; break;
+                    case "disp": snap.tempDispC = v; break;
+                }
+            }
+        }
+        // Direct charge-pump IC die temp fallback (e.g. pca9468-mains reports POWER_SUPPLY_TEMP in °C or 0.1°C)
+        if (Float.isNaN(snap.tempPumpC) && psyMap != null) {
+            Map<String, String> pca = psyMap.get("pca9468-mains");
+            if (pca != null) {
+                long t = parseLong(pca.get("POWER_SUPPLY_TEMP"), Long.MIN_VALUE);
+                if (t != Long.MIN_VALUE && t > 0) {
+                    snap.tempPumpC = t > 120 ? (t / 10f) : (float) t;
+                }
+            }
+        }
+    }
+
+    private void detectThrottling(TelemetrySnapshot snap, Map<String, Map<String, String>> psyMap,
+                                  Map<String, String> activeInput, Map<String, String> extra,
+                                  int androidStatus, int healthCode) {
+        if (!snap.plugged) {
+            resetThrottleState();
+            return;
+        }
+
+        // A. Strict end-of-charge / battery CV taper / user charge limit exclusion
+        long nowMs = snap.timestampMs > 0 ? snap.timestampMs : SystemClock.elapsedRealtime();
+        String stage = extra.get("BAT_charge_stage");
+        String stageUp = stage != null ? stage.toUpperCase(Locale.US) : "";
+        long cvMaxUv = normalizeVoltageUv(parseLong(extra.get("BAT_constant_charge_voltage"), 0));
+        long chgLimit = parseLong(extra.get("BAT_charge_limit"), -1);
+
+        boolean isFull = "Chargée".equals(snap.statusStr)
+                || androidStatus == BatteryManager.BATTERY_STATUS_FULL
+                || snap.socPercent >= 99
+                || stageUp.contains("DONE") || stageUp.contains("FULL");
+        boolean isHighSoc = snap.socPercent >= 80;
+        boolean isAtChargeLimit = (chgLimit > 0 && snap.socPercent >= chgLimit - 2);
+
+        if (isFull || isAtChargeLimit) {
+            snap.isEndOfChargeTaper = true;
+            resetThrottleState();
+            return;
+        }
+
+        // Update EMA-smoothed VBUS voltage & current so 1-second ADC noise never trips the alert.
+        // Snap immediately on PD/QC voltage tier transitions (e.g. 5V <-> 9V <-> 12V) so handshake ramp never false-alerts!
+        if (snap.hasLiveVbus && snap.vInUv > 0) {
+            if (emaVInUv == 0 || Math.abs(snap.vInUv - emaVInUv) > 1_200_000L) {
+                emaVInUv = snap.vInUv;
+                emaIInUa = snap.hasLiveInputCurrent ? snap.iInUa : 0;
+                throttleHitSinceMs = 0L;
+            } else {
+                emaVInUv = (emaVInUv * 3L + snap.vInUv) / 4L;
+            }
+        }
+        if (snap.hasLiveInputCurrent && snap.iInUa > 0) {
+            emaIInUa = (emaIInUa == 0) ? snap.iInUa : ((emaIInUa * 3L + snap.iInUa) / 4L);
+        }
+
+        // Read REAL phone thermal state from official Android APIs & ThermalHAL (ZERO guessed temperature thresholds!):
+        // 1. PowerManager.getCurrentThermalStatus() (API 29+, works without ADB/Root on every Android 10+ phone!)
+        // 2. BatteryManager.EXTRA_HEALTH (BATTERY_HEALTH_OVERHEAT / BATTERY_HEALTH_COLD)
+        // 3. ThermalHAL TYPE_BATTERY cooling devices (fcc, dc_icl, charger, usbc-port, wlc_fcc) via ADB
+        int thermalStatus = 0;
+        if (Build.VERSION.SDK_INT >= 29 && powerManager != null) {
+            try { thermalStatus = powerManager.getCurrentThermalStatus(); } catch (Throwable ignored) {}
+        }
+        boolean isWireless = (snap.pluggedType & BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0
+                || snap.activeProtocol.contains("Sans-fil");
+        String thermCoolRaw = extra.get("THERM_COOL");
+        String thermHotSensor = extra.get("THERM_HOT");
+        int halCoolMax = 0;
+        String halCoolSummary = "";
+        if (thermCoolRaw != null && !thermCoolRaw.isEmpty()) {
+            String[] parts = thermCoolRaw.split(",");
+            StringBuilder cs = new StringBuilder();
+            for (String p : parts) {
+                int eq = p.indexOf('=');
+                if (eq <= 0) continue;
+                String cname = p.substring(0, eq).trim();
+                int cval = (int) parseLong(p.substring(eq + 1), 0);
+                if (cval <= 0) continue;
+                // Ignore wireless-only cooler (wlc_fcc) when charging over wired USB
+                if (!isWireless && cname.toLowerCase(Locale.US).startsWith("wlc")) continue;
+                if (cval > halCoolMax) halCoolMax = cval;
+                if (cs.length() > 0) cs.append(", ");
+                cs.append(cname).append('=').append(cval);
+            }
+            halCoolSummary = cs.toString();
+        }
+
+        long batCcMaxUa = normalizeUnsignedCurrentUa(parseLong(extra.get("BAT_constant_charge_current"), 0));
+        long gcpmCcMaxUa = -1L;
+        if (psyMap != null) {
+            Map<String, String> gcpm = psyMap.get("gcpm");
+            if (gcpm != null && gcpm.containsKey("POWER_SUPPLY_CONSTANT_CHARGE_CURRENT_MAX")) {
+                gcpmCcMaxUa = normalizeUnsignedCurrentUa(parseLong(gcpm.get("POWER_SUPPLY_CONSTANT_CHARGE_CURRENT_MAX"), 0));
+            }
+        }
+        boolean osOverheat = (healthCode == BatteryManager.BATTERY_HEALTH_OVERHEAT);
+        boolean osCold = (healthCode == BatteryManager.BATTERY_HEALTH_COLD);
+        boolean halThermalActive = (thermalStatus >= 1) || osOverheat || (halCoolMax > 0);
+        boolean statusNotCharging = "En pause".equals(snap.statusStr)
+                || androidStatus == BatteryManager.BATTERY_STATUS_NOT_CHARGING;
+
+        // Thermal cutoff / pause below 98% SoC confirmed by phone's own ThermalHAL / PowerManager / BatteryHealth!
+        boolean thermalChargeCutoff = halThermalActive && snap.socPercent < 98
+                && (snap.iBatUa <= 80_000L || gcpmCcMaxUa == 0L || statusNotCharging);
+        boolean thermalCcThrottled = halThermalActive && batCcMaxUa > 1_000_000L
+                && gcpmCcMaxUa > 0L && gcpmCcMaxUa < (batCcMaxUa * 82L) / 100L;
+
+        // Real hardware end-of-charge CV taper detection (uses actual CHARGE_TYPE / CV voltage instead of blind >=80% cutoff!):
+        // - True CV taper has CHARGE_TYPE=Taper/Trickle OR V_bat within 35mV of CV ceiling (e.g. >=4.415V on 4.45V cell).
+        // - Critically, CV taper NEVER causes VBUS voltage sag (it reduces current, so VBUS rises back toward 5.0V!).
+        boolean isTaperType = snap.socPercent >= 78
+                && ("Taper".equalsIgnoreCase(snap.chargeType) || "Trickle".equalsIgnoreCase(snap.chargeType));
+        boolean isCvStage = snap.socPercent >= 78
+                && (stageUp.contains("CV") || stageUp.contains("TAPER"));
+        long defaultCv = (snap.vBatUv > 6_000_000L) ? 8_760_000L : 4_410_000L;
+        long cvCutoff = (cvMaxUv > 3_800_000L) ? (cvMaxUv - 35_000L) : defaultCv;
+        if (throttledLatched) cvCutoff += 35_000L;
+        boolean isNearCvVolt = snap.socPercent >= 78 && snap.vBatUv >= cvCutoff;
+        boolean isRealCvTaper = isTaperType || isCvStage || isNearCvVolt
+                || (!snap.hasLiveVbus && snap.chargeType.isEmpty() && isHighSoc);
+
+        boolean inputActivelyDrawing = snap.hasLiveInputCurrent && snap.iInUa >= 150_000L;
+        boolean isRealPause = !thermalChargeCutoff && statusNotCharging
+                && (!inputActivelyDrawing || snap.socPercent >= 78);
+
+        // Detect High-Voltage Fast Charge (9V/12V/15V/20V PD / QC) and Variable-Voltage PPS
+        boolean isPpsActive = snap.activeProtocol.contains("PPS")
+                || snap.protocolBadges.contains("PD PPS Actif")
+                || snap.protocolBadges.contains("Charge Directe (2:1)")
+                || (snap.vInMaxUv > 9_500_000L && emaVInUv >= 7_500_000L);
+        boolean isHvFastCharge = (emaVInUv >= 7_200_000L) || (snap.vInMaxUv >= 7_500_000L && !snap.hasLiveVbus);
+
+        long currRatioThresh = throttledLatched ? 89L : 78L;
+        // Tangible hardware VINDPM / AICL voltage-collapse thresholds:
+        // - 5V: hardware AICL kicks in at ~4.50-4.66V (-340mV ON / -240mV OFF; normal cable drop at 4.75V is NOT throttling!)
+        // - 9V+ Fixed PD: -9% ON / -6% OFF
+        long sagThreshUv = isHvFastCharge
+                ? (snap.vInMaxUv * (throttledLatched ? 60L : 90L)) / 1000L
+                : (throttledLatched ? 240_000L : 340_000L);
+        long severeSagThreshUv = isHvFastCharge
+                ? (snap.vInMaxUv * (throttledLatched ? 85L : 115L)) / 1000L
+                : (throttledLatched ? 280_000L : 380_000L);
+        int minPct = throttledLatched ? 10 : 18;
+        int minGenericPct = throttledLatched ? 11 : 22;
+
+        boolean vbusSag = !isPpsActive && !isRealCvTaper && snap.hasLiveVbus && snap.vInMaxUv >= 4_800_000L && emaVInUv > 0
+                && emaVInUv <= snap.vInMaxUv - sagThreshUv;
+        boolean severeVbusSag = !isPpsActive && !isRealCvTaper && snap.hasLiveVbus && snap.vInMaxUv >= 4_800_000L && emaVInUv > 0
+                && emaVInUv <= snap.vInMaxUv - severeSagThreshUv;
+        boolean inputCurrReduced = snap.hasLiveInputCurrent && snap.iInMaxUa >= 500_000L
+                && emaIInUa > 50_000L && emaIInUa < (snap.iInMaxUa * currRatioThresh) / 100L;
+
+        // Build concise phone-native thermal detail string (exact ThermalHAL sensor + cooling state!)
+        String thermDetail = buildThermalDetail(thermalStatus, thermHotSensor, halCoolSummary, snap.tempDeciC);
+
+        // Evaluate raw condition using TANGIBLE HARDWARE CONSTRAINTS ONLY:
+        // - In real CV taper (CHARGE_TYPE=Taper/Trickle or V_bat >= CV-35mV), the battery itself limits current!
+        //   Only an explicit thermal charge suspension (Not charging / 0mA below 98%) alerts during CV taper.
+        // - Outside CV taper: hardware AICL (actually pinned >=82% of limit), hardware VINDPM/VBUS collapse (<=4.66V on 5V),
+        //   or tangible ThermalHAL throttle (gcpm CC cut, ThermalStatus>=2 MODERATE, or BATTERY_HEALTH_OVERHEAT).
+        boolean rawHit = false;
+        int rawPct = 0;
+        String rawReason = "";
+
+        if (thermalChargeCutoff) {
+            rawHit = true;
+            rawPct = 100;
+            rawReason = "Protection thermique " + thermDetail + " — charge suspendue";
+        } else if (!isRealPause && !isRealCvTaper) {
+            if (snap.aiclActive && snap.iInMaxUa > 0 && snap.iInputLimitUa > 0) {
+                int pct = (int) Math.round(100.0 * (snap.iInMaxUa - snap.iInputLimitUa) / snap.iInMaxUa);
+                if (pct >= minPct) {
+                    rawHit = true;
+                    rawPct = Math.min(99, pct);
+                    String vStr = snap.hasLiveVbus
+                            ? (" (VBUS " + Fmt.v2(emaVInUv) + ", AICL " + (snap.iInputLimitUa / 1000L) + "mA/" + (snap.iInMaxUa / 1000L) + "mA)")
+                            : (" (AICL " + (snap.iInputLimitUa / 1000L) + "mA/" + (snap.iInMaxUa / 1000L) + "mA)");
+                    rawReason = "Chute de tension borne/câble" + vStr;
+                }
+            } else if ((vbusSag && (inputCurrReduced || !isHvFastCharge)) || severeVbusSag) {
+                int pct = (!isHvFastCharge && snap.iInMaxUa > 0 && emaIInUa > 0 && emaIInUa < snap.iInMaxUa)
+                        ? (int) Math.round(100.0 * (snap.iInMaxUa - emaIInUa) / snap.iInMaxUa)
+                        : (int) Math.round(100.0 * (snap.vInMaxUv - emaVInUv) / snap.vInMaxUv);
+                if (pct >= minPct || severeVbusSag) {
+                    rawHit = true;
+                    rawPct = Math.max(5, Math.min(99, pct));
+                    String extraTherm = (thermalStatus >= 2 || thermalCcThrottled) ? (" + " + thermDetail) : "";
+                    rawReason = "Tension borne trop basse (" + Fmt.v2(emaVInUv) + " vs " + Fmt.v1(snap.vInMaxUv) + ")" + extraTherm;
+                }
+            } else if (halThermalActive && (thermalCcThrottled || thermalStatus >= 2 || osOverheat)) {
+                int pct;
+                if (thermalCcThrottled) {
+                    pct = (int) Math.round(100.0 * (batCcMaxUa - gcpmCcMaxUa) / batCcMaxUa);
+                } else if (!isHvFastCharge && inputCurrReduced) {
+                    pct = (int) Math.round(100.0 * (snap.iInMaxUa - emaIInUa) / snap.iInMaxUa);
+                } else {
+                    int sev = Math.max(thermalStatus, halCoolMax);
+                    pct = sev >= 4 ? 90 : (sev == 3 ? 70 : 45);
+                }
+                rawHit = true;
+                rawPct = Math.max(15, Math.min(99, pct));
+                rawReason = "Protection thermique " + thermDetail;
+            } else if (osCold) {
+                int pct = (!isHvFastCharge && inputCurrReduced && snap.iInMaxUa > 0)
+                        ? (int) Math.round(100.0 * (snap.iInMaxUa - emaIInUa) / snap.iInMaxUa)
+                        : 50;
+                rawHit = true;
+                rawPct = Math.max(15, Math.min(99, pct));
+                rawReason = "Température batterie basse — COLD (" + Fmt.d1(snap.tempDeciC) + "°C)";
+            } else if (!isHighSoc && !isHvFastCharge && !isPpsActive && inputCurrReduced) {
+                int pct = (int) Math.round(100.0 * (snap.iInMaxUa - emaIInUa) / snap.iInMaxUa);
+                if (pct >= minGenericPct) {
+                    rawHit = true;
+                    rawPct = Math.min(99, pct);
+                    String nc = extra.get("USB_non_compliant");
+                    boolean nonComp = nc != null && nc.contains("missing_rp");
+                    rawReason = (nonComp ? "Câble/chargeur USB-C non conforme (" : "Chargeur ou câble limité (")
+                            + Fmt.a2(emaIInUa) + " / " + Fmt.a2(snap.iInMaxUa) + ")";
+                }
+            } else if (!isHighSoc) {
+                String usbType = activeInput != null ? extractBracketed(activeInput.get("POWER_SUPPLY_USB_TYPE")) : "";
+                if ("SDP".equalsIgnoreCase(usbType) && snap.iInMaxUa > 0 && snap.iInMaxUa <= 550_000L) {
+                    rawHit = true;
+                    rawPct = 67;
+                    rawReason = "Port USB lent (SDP 500 mA max — câble data / PC)";
+                }
+            }
+        }
+
+        // Wall-clock time debounce (independent of 0.5s / 1s / 2s refresh rate!):
+        // - Must stay triggered for >= 2.5s continuously to turn ON
+        // - Must stay completely clear for >= 10.0s continuously to turn OFF -> ZERO intermittent blinking!
+        if (rawHit) {
+            if (throttleHitSinceMs == 0L) throttleHitSinceMs = nowMs;
+            throttleClearSinceMs = 0L;
+            latchedThrottlePct = (latchedThrottlePct == 0) ? rawPct : ((latchedThrottlePct * 3 + rawPct) / 4);
+            latchedThrottleReason = rawReason;
+            if (nowMs - throttleHitSinceMs >= 2_500L) {
+                throttledLatched = true;
+            }
+        } else {
+            throttleHitSinceMs = 0L;
+            if (throttledLatched) {
+                if (throttleClearSinceMs == 0L) throttleClearSinceMs = nowMs;
+                if (nowMs - throttleClearSinceMs >= 10_000L) {
+                    throttledLatched = false;
+                    throttleClearSinceMs = 0L;
+                    latchedThrottlePct = 0;
+                    latchedThrottleReason = "";
+                }
+            }
+        }
+
+        if (throttledLatched && latchedThrottlePct > 0) {
+            snap.isThrottled = true;
+            snap.throttlePercent = latchedThrottlePct;
+            snap.throttleReason = latchedThrottleReason;
+        }
+    }
+
+    private static String buildThermalDetail(int thermalStatus, String hotSensor, String coolSummary, int batDeciC) {
+        StringBuilder sb = new StringBuilder("ThermalHAL");
+        if (thermalStatus > 0) sb.append(" Niv.").append(thermalStatus);
+        sb.append(" (");
+        if (hotSensor != null && !hotSensor.isEmpty()) {
+            sb.append(hotSensor);
+        } else {
+            sb.append("Bat ").append(Fmt.d1(batDeciC)).append("°C");
+        }
+        if (coolSummary != null && !coolSummary.isEmpty()) {
+            sb.append(" • ").append(coolSummary);
+        }
+        sb.append(')');
+        return sb.toString();
+    }
+
+    private void resetThrottleState() {
+        throttledLatched = false;
+        throttleHitSinceMs = 0L;
+        throttleClearSinceMs = 0L;
+        latchedThrottlePct = 0;
+        latchedThrottleReason = "";
+        emaVInUv = 0;
+        emaIInUa = 0;
+    }
+
+    private void detectProtocolsFromSysfs(TelemetrySnapshot snap, Map<String, Map<String, String>> psyMap,
+                                          Map<String, String> activeInput, String activeInputName,
+                                          Map<String, String> extra, boolean isWireless) {
+        if (!snap.plugged) {
+            snap.activeProtocol = "Sur batterie";
+            snap.protocolBadges.add("Débranché");
+            return;
+        }
+
+        String primary = "";
+        boolean hasDirectPump = false;
+        for (Map.Entry<String, Map<String, String>> e : psyMap.entrySet()) {
+            if ("1".equals(e.getValue().get("POWER_SUPPLY_ONLINE")) && isPumpPsy(e.getKey())) {
+                hasDirectPump = true;
+                addUnique(snap.protocolBadges, "Charge Directe (2:1)");
+                if (!isWireless && primary.isEmpty()) {
+                    primary = e.getKey().toLowerCase(Locale.US).contains("vooc") ? "SuperVOOC / VOOC" : "Charge Directe (PPS)";
+                }
+                break;
+            }
+        }
+
+        if (isWireless) {
+            // Wireless Qi charging: NEVER inspect USB/TCPM nodes or fall back to "USB Standard"!
+            String details = extra.get("BAT_charge_details");
+            if (details != null && details.startsWith("A:")) {
+                String[] parts = details.substring(2).trim().split(",");
+                if (parts.length >= 1) {
+                    String raw = parts[0].trim().toUpperCase(Locale.US);
+                    if (raw.contains("WLC_EPP") || raw.contains("EPP")) primary = "Sans-fil Qi EPP";
+                    else if (raw.contains("WLC_BPP") || raw.contains("BPP")) primary = "Sans-fil Qi BPP";
+                    else if (raw.contains("WLC_EXT") || raw.contains("WLC_PRO")) primary = "Sans-fil Qi Rapide";
+                    else if (raw.contains("WLC") || raw.contains("WIRELESS")) primary = "Sans-fil (Qi)";
+                }
+            }
+            if (primary.isEmpty()) {
+                boolean epp = hasDirectPump || snap.vInUv >= 7_500_000L || snap.vInMaxUv >= 8_000_000L;
+                primary = epp ? "Sans-fil Qi EPP" : "Sans-fil (Qi)";
+            }
+            addUnique(snap.protocolBadges, "Sans-fil Qi");
+            if (snap.vInUv >= 7_500_000L || snap.vInMaxUv >= 8_000_000L) {
+                addUnique(snap.protocolBadges, "EPP Haute Tension");
+            }
+        } else {
+            // Wired charging: check Direct Charge / PPS, TCPM / PD, QC/HVDCP, USB_TYPE
+            Map<String, String> pps = psyMap.get("gcpm_pps");
+            if (pps != null && "1".equals(pps.get("POWER_SUPPLY_ONLINE"))) {
+                primary = "USB PD PPS";
+                addUnique(snap.protocolBadges, "PD PPS Actif");
+            }
+
+            // Check TCPM / PD
+            for (Map.Entry<String, Map<String, String>> e : psyMap.entrySet()) {
+                if (e.getKey().startsWith("tcpm-source-psy")) {
+                    Map<String, String> m = e.getValue();
+                    String ut = extractBracketed(m.get("POWER_SUPPLY_USB_TYPE"));
+                    if ("1".equals(m.get("POWER_SUPPLY_ONLINE"))) {
+                        if ("PD_PPS".equals(ut)) primary = "USB PD PPS";
+                        else if ("PD".equals(ut)) primary = "USB Power Delivery";
+                        else if (!ut.isEmpty()) primary = "USB Type-" + ut;
+                    }
+                    String allUt = m.get("POWER_SUPPLY_USB_TYPE");
+                    if (allUt != null) {
+                        if (allUt.contains("PD_PPS")) snap.protocolBadges.add("PPS Supporté");
+                        else if (allUt.contains("PD")) snap.protocolBadges.add("USB-PD Supporté");
+                    }
+                }
+            }
+
+            // Check USB node usb_type / real_type / pd_active / quick_charge_type
+            String realType = extra.get("USB_real_type");
+            String pdActive = extra.get("USB_pd_active");
+            String qcType = extra.get("USB_quick_charge_type");
+            if (realType != null && !realType.isEmpty() && !"Unknown".equalsIgnoreCase(realType)) {
+                if (primary.isEmpty()) primary = prettifyProtocol(realType);
+                snap.protocolBadges.add(prettifyProtocol(realType));
+            }
+            if ("2".equals(pdActive) || "1".equals(pdActive)) {
+                if (primary.isEmpty()) primary = "2".equals(pdActive) ? "USB PD PPS" : "USB PD";
+                snap.protocolBadges.add("2".equals(pdActive) ? "PD PPS" : "USB PD");
+            }
+            if (qcType != null && !qcType.isEmpty() && !"0".equals(qcType)) {
+                snap.protocolBadges.add("QC / HVDCP (" + qcType + ")");
+            }
+
+            if (activeInput != null) {
+                String usbType = extractBracketed(activeInput.get("POWER_SUPPLY_USB_TYPE"));
+                String psyType = activeInput.get("POWER_SUPPLY_TYPE");
+                if (primary.isEmpty()) {
+                    if ("wireless".equals(activeInputName) || "wlc".equals(activeInputName) || "Wireless".equalsIgnoreCase(psyType)) {
+                        primary = "Sans-fil (Qi / EPP)";
+                    } else if (!usbType.isEmpty() && !"Unknown".equalsIgnoreCase(usbType)) {
+                        primary = prettifyProtocol(usbType);
+                    } else if (psyType != null && !psyType.isEmpty() && !"Unknown".equalsIgnoreCase(psyType)) {
+                        primary = prettifyProtocol(psyType);
+                    }
+                }
+                if (!usbType.isEmpty() && !"Unknown".equalsIgnoreCase(usbType)) {
+                    addUnique(snap.protocolBadges, "USB " + usbType);
+                }
+            }
+
+            // Parse Pixel charge_details header: "A: USB_DCP,3,5000,1500"
+            String details = extra.get("BAT_charge_details");
+            if (details != null && details.startsWith("A:")) {
+                String[] parts = details.substring(2).trim().split(",");
+                if (parts.length >= 1 && !parts[0].trim().isEmpty()) {
+                    String p = prettifyProtocol(parts[0].trim());
+                    if (primary.isEmpty()) primary = p;
+                    addUnique(snap.protocolBadges, p);
+                }
+            }
+
+            if (primary.isEmpty()) primary = "USB Standard";
+            if (!cachedPdRevision.isEmpty()) {
+                addUnique(snap.protocolBadges, "USB PD " + cachedPdRevision);
+            }
+        }
+        snap.activeProtocol = primary;
+
+        if (snap.vInMaxUv > 0 && snap.iInMaxUa > 0) {
+            addUnique(snap.protocolBadges, "Max " + Fmt.v1(snap.vInMaxUv) + " • " + Fmt.a2(snap.iInMaxUa)
+                    + " (" + Fmt.f1((snap.vInMaxUv / 1e6) * (snap.iInMaxUa / 1e6)) + "W)");
+        }
+        if (snap.aiclActive) {
+            addUnique(snap.protocolBadges, "AICL bridé " + (snap.iInputLimitUa / 1000L) + "mA");
+        }
+        if (!snap.chargeType.isEmpty()) {
+            addUnique(snap.protocolBadges, "Mode " + snap.chargeType);
+        }
+    }
+
+    private void populateFallbackProtocols(TelemetrySnapshot snap) {
+        if (!snap.plugged) {
+            snap.activeProtocol = "Sur batterie";
+            snap.protocolBadges.add("Débranché");
+            return;
+        }
+        if ((snap.pluggedType & BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0) {
+            snap.activeProtocol = "Sans-fil (Qi)";
+            snap.protocolBadges.add("Sans-fil");
+        } else if ((snap.pluggedType & BatteryManager.BATTERY_PLUGGED_USB) != 0) {
+            snap.activeProtocol = "USB SDP (Port PC)";
+            snap.protocolBadges.add("USB Data/SDP");
+        } else if ((snap.pluggedType & BatteryManager.BATTERY_PLUGGED_AC) != 0) {
+            if (snap.vInMaxUv >= 8_500_000L) {
+                snap.activeProtocol = "Charge Rapide HV (PD / QC)";
+                snap.protocolBadges.add("Haute Tension");
+            } else {
+                snap.activeProtocol = "Adaptateur Secteur (DCP / PD 5V)";
+                snap.protocolBadges.add("Secteur AC");
+            }
+        } else {
+            snap.activeProtocol = "Chargeur Connecté";
+        }
+        if (snap.vInMaxUv > 0 && snap.iInMaxUa > 0) {
+            snap.protocolBadges.add("Négocié " + Fmt.v1(snap.vInMaxUv) + " • " + Fmt.a2(snap.iInMaxUa));
+        }
+    }
+
+    private void parseDiscovery(List<String> lines) {
+        cachedChips.clear();
+        cachedPdProfiles.clear();
+        cachedPdRevision = "";
+        Map<String, TelemetrySnapshot.ChipInfo> dedup = new LinkedHashMap<>();
+
+        for (String line : lines) {
+            if (line.startsWith("@SOC:")) {
+                cachedSocString = line.substring(5).trim();
+            } else if (line.startsWith("@BAT_LEARNED_MAH:")) {
+                long mah = parseLong(line.substring(17).trim(), 0);
+                if (mah >= 500 && mah <= 20000) cachedLearnedFullUah = mah * 1000L;
+            } else if (line.startsWith("@PD_REV:")) {
+                String rev = line.substring(8).trim();
+                if (!rev.isEmpty()) cachedPdRevision = rev;
+            } else if (line.startsWith("@PD_CAP:")) {
+                String[] parts = line.substring(8).split("\\|", -1);
+                if (parts.length >= 3) {
+                    long mv = parseLong(parts[1], 0);
+                    long ma = parseLong(parts[2], 0);
+                    if (mv > 0 && ma > 0) {
+                        addUnique(cachedPdProfiles, Fmt.v1(mv * 1000L) + " / " + Fmt.a2(ma * 1000L));
+                    }
+                }
+            } else if (line.startsWith("@CHIP:")) {
+                String[] parts = line.substring(6).split("\\|", -1);
+                if (parts.length >= 4) {
+                    String psyName = parts[0].trim();
+                    String realPath = parts[1].trim();
+                    String devName = parts[2].trim();
+                    String modalias = parts[3].trim();
+                    classifyChip(dedup, psyName, realPath, devName, modalias);
+                }
+            }
+        }
+
+        // Add SoC chip entry
+        String soc = buildSocModelName();
+        dedup.put("soc", new TelemetrySnapshot.ChipInfo("SoC / Plateforme", soc,
+                Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.HARDWARE + ")"));
+        if (dedup.size() == 1) {
+            dedup.put("selinux_note", new TelemetrySnapshot.ChipInfo(
+                    "Capteurs Sysfs PMIC",
+                    "Protégés par SELinux OEM (ADB actif)",
+                    "BatteryStats matériel + modèle calibré actifs"));
+        }
+
+        cachedChips.addAll(dedup.values());
+    }
+
+    private void classifyChip(Map<String, TelemetrySnapshot.ChipInfo> out,
+                              String psyName, String realPath, String devName, String modalias) {
+        String bus = extractBusAddress(realPath);
+        String compat = extractCompatible(modalias);
+        String raw = !compat.isEmpty() ? compat : (!devName.isEmpty() ? devName : psyName);
+        if (raw.isEmpty() || "battery".equals(psyName) || "dc".equals(psyName) || "gcpm_pps".equals(psyName)) return;
+
+        String role;
+        String key;
+        if (psyName.contains("tcpc") || psyName.equals("usb") || raw.contains("tcpc") || raw.contains("fusb") || raw.contains("rt171")) {
+            role = "Contrôleur USB-C / PD";
+            key = "tcpc_" + bus;
+        } else if (psyName.contains("pca946") || raw.contains("pca946") || raw.contains("sc855") || raw.contains("ln800") || raw.contains("bq259") || raw.contains("nu210")) {
+            role = "Chargeur Direct / PPS";
+            key = "cp_" + bus;
+        } else if (psyName.contains("fg") || psyName.equals("bms") || raw.contains("max172") || raw.contains("fg") || raw.contains("gauge") || raw.contains("cw201") || raw.contains("bq27") || raw.contains("qbg")) {
+            role = "Fuel Gauge (Jauge)";
+            key = "fg_" + bus;
+        } else if (psyName.contains("wireless") || psyName.contains("wlc")) {
+            role = "Chargeur Sans-Fil (WLC)";
+            key = "wlc_" + bus;
+        } else if (psyName.contains("main-charger") || psyName.contains("charger") || raw.contains("chrg") || raw.contains("smb") || raw.contains("mt63") || raw.contains("bq258") || raw.contains("s2mu")) {
+            role = "PMIC Chargeur (Buck)";
+            key = "chg_" + bus;
+        } else if (psyName.equals("gcpm")) {
+            role = "Power Manager (CPM)";
+            key = "cpm";
+        } else {
+            return;
+        }
+
+        String prettyModel = prettifyChipName(raw, psyName);
+        String detail = bus.isEmpty() ? raw : (raw + " • " + bus);
+        if (!out.containsKey(key)) {
+            out.put(key, new TelemetrySnapshot.ChipInfo(role, prettyModel, detail));
+        }
+    }
+
+    private void buildFallbackHardwareInfo() {
+        cachedChips.clear();
+        cachedChips.add(new TelemetrySnapshot.ChipInfo(
+                "SoC / Plateforme",
+                buildSocModelName(),
+                Build.MANUFACTURER + " " + Build.MODEL + " (ABI: " + Build.SUPPORTED_ABIS[0] + ")"));
+        cachedChips.add(new TelemetrySnapshot.ChipInfo(
+                "PMIC / Chargeur",
+                "Mode API Android standard",
+                "Activez Shizuku ou Root pour détecter les puces I2C"));
+    }
+
+    private String buildSocModelName() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            String m = Build.SOC_MANUFACTURER;
+            String s = Build.SOC_MODEL;
+            if (s != null && !s.isEmpty() && !"unknown".equalsIgnoreCase(s)) {
+                if (m != null && !m.isEmpty() && !"unknown".equalsIgnoreCase(m) && !s.toLowerCase(Locale.US).contains(m.toLowerCase(Locale.US))) {
+                    return m + " " + s;
+                }
+                return s;
+            }
+        }
+        if (cachedSocString != null && !cachedSocString.trim().isEmpty()) {
+            return cachedSocString.trim().replaceAll("\\s+", " ");
+        }
+        return Build.HARDWARE + " / " + Build.BOARD;
+    }
+
+    private void computeChargeRateAndEta(TelemetrySnapshot snap) {
+        long capUah = snap.chargeFullUah > 0 ? snap.chargeFullUah
+                : (snap.chargeDesignUah > 0 ? snap.chargeDesignUah : 0);
+        if (capUah <= 0 && snap.chargeCounterUah > 0 && snap.socPercent >= 10) {
+            capUah = (snap.chargeCounterUah * 100L) / snap.socPercent;
+        }
+        if (capUah > 0 && Math.abs(snap.iBatUa) > 10_000L) {
+            // Rate in %/hour = (iBatUa / capUah) * 100
+            snap.chargeRatePctPerHr = (float) ((snap.iBatUa * 100.0) / capUah);
+            if (snap.iBatUa > 50_000L && snap.socPercent < 100) {
+                long remUah = (capUah * (100 - snap.socPercent)) / 100L;
+                snap.etaMinutes = (int) Math.max(1, (remUah * 60L) / snap.iBatUa);
+            } else if (snap.iBatUa < -50_000L && snap.socPercent > 0) {
+                long remUah = (capUah * snap.socPercent) / 100L;
+                snap.etaMinutes = (int) Math.max(1, (remUah * 60L) / (-snap.iBatUa));
+            }
+        } else {
+            // Time-based fallback
+            if (rateStartSoc < 0) {
+                rateStartSoc = snap.socPercent;
+                rateStartMs = snap.timestampMs;
+            } else {
+                long dt = snap.timestampMs - rateStartMs;
+                if (dt > 60_000L && snap.socPercent != rateStartSoc) {
+                    snap.chargeRatePctPerHr = ((snap.socPercent - rateStartSoc) * 3_600_000f) / dt;
+                }
+            }
+        }
+    }
+
+    // ---- Helpers ----
+
+    private static long normalizeVoltageUv(long raw) {
+        if (raw <= 0) return 0;
+        if (raw < 100_000L) return raw * 1000L; // mV -> uV
+        return raw;
+    }
+
+    private static long normalizeUnsignedCurrentUa(long raw) {
+        long abs = Math.abs(raw);
+        if (abs > 0 && abs < 15_000L) return abs * 1000L; // mA -> uA
+        return abs;
+    }
+
+    private long normalizeCurrentUa(long raw, int status, int plugged) {
+        long abs = Math.abs(raw);
+        if (abs >= 15_000L) {
+            batteryUsesMicroAmps = true;
+        } else if (!batteryUsesMicroAmps && abs >= 50L && abs < 6_000L) {
+            // Only scale mA -> uA on OEMs that have never reported uA values
+            raw = raw * 1000L;
+            abs = Math.abs(raw);
+        }
+        if (status == BatteryManager.BATTERY_STATUS_DISCHARGING && plugged == 0) {
+            return -abs;
+        }
+        return raw;
+    }
+
+    private static Map<String, String> firstPresent(Map<String, Map<String, String>> map, String... keys) {
+        for (String k : keys) {
+            Map<String, String> m = map.get(k);
+            if (m != null) return m;
+        }
+        return null;
+    }
+
+    private static Map<String, String> firstOnline(Map<String, Map<String, String>> map, String... keys) {
+        for (String k : keys) {
+            Map<String, String> m = map.get(k);
+            if (m != null && "1".equals(m.get("POWER_SUPPLY_ONLINE"))) return m;
+        }
+        return null;
+    }
+
+    private static String extractBracketed(String s) {
+        if (s == null) return "";
+        int a = s.indexOf('[');
+        int b = s.indexOf(']', a + 1);
+        if (a >= 0 && b > a) return s.substring(a + 1, b).trim();
+        return s.trim();
+    }
+
+    private static String extractBusAddress(String path) {
+        if (path == null) return "";
+        String[] segs = path.split("/");
+        for (String seg : segs) {
+            if (seg.matches("\\d+-[0-9a-fA-F]{4}")) {
+                int dash = seg.indexOf('-');
+                String bus = seg.substring(0, dash);
+                String addr = seg.substring(dash + 1).replaceFirst("^0+", "");
+                if (addr.isEmpty()) addr = "0";
+                return "I2C-" + bus + " @ 0x" + addr.toUpperCase(Locale.US);
+            }
+        }
+        return "";
+    }
+
+    private static String extractCompatible(String modalias) {
+        if (modalias == null || modalias.isEmpty()) return "";
+        int c = modalias.lastIndexOf('C');
+        if (modalias.startsWith("of:") && c >= 0 && c + 1 < modalias.length()) {
+            return modalias.substring(c + 1).trim();
+        }
+        return modalias;
+    }
+
+    private static void applyReconstructedPower(TelemetrySnapshot snap, long pBuckOut, long pSys,
+                                                long effPct, boolean capToNegMax) {
+        long pBatPos = Math.max(0L, snap.pBatMw);
+        long estIn = (pBuckOut * 100L + effPct / 2L) / effPct;
+        if (capToNegMax && snap.vInMaxUv > 0 && snap.iInMaxUa > 0) {
+            long maxNegMw = (snap.vInMaxUv / 1000L) * (snap.iInMaxUa / 1000L) / 1000L;
+            if (maxNegMw > 500L && estIn > maxNegMw) estIn = maxNegMw;
+        }
+        snap.pSysMw = pSys;
+        snap.pSysEstimated = true;
+        if (estIn > 0) {
+            snap.pInMw = estIn;
+            snap.pInEstimated = true;
+            snap.pChgMw = pBuckOut;
+            snap.pLossMw = Math.max(0L, estIn - pBuckOut);
+            snap.effPmicPermille = effPct * 10L;
+            snap.effGlobalPermille = (pBatPos > 20L)
+                    ? Math.min(1000L, (pBatPos * 1000L + estIn / 2L) / estIn) : 0L;
+            if (snap.vInUv > 0) snap.iInUa = (estIn * 1_000_000_000L) / snap.vInUv;
+        }
+    }
+
+    private static boolean isPumpPsy(String name) {
+        String k = name.toLowerCase(Locale.US);
+        for (String p : PUMP_KEYS) if (k.contains(p)) return true;
+        return false;
+    }
+
+    private static String prettifyChipName(String raw, String psyName) {
+        String low = raw.toLowerCase(Locale.US);
+        if (low.contains("max77759") && psyName.contains("fg")) return "Maxim MAX77759 Fuel Gauge";
+        for (int i = 0; i < CHIP_TABLE.length; i += 2) {
+            if (low.contains(CHIP_TABLE[i])) return CHIP_TABLE[i + 1];
+        }
+        String up = raw.toUpperCase(Locale.US);
+        if (low.contains("stwlc")) return "STMicro " + up + " (Qi)";
+        if (low.contains("cps40")) return "ConvenientPower " + up + " (Qi)";
+        if (low.contains("nu16")) return "NuVolta " + up + " (Qi)";
+        if (low.contains("sc962")) return "Southchip " + up + " (Qi)";
+        if (low.contains("mt572") || low.contains("mt578")) return "Maxic " + up + " (Qi)";
+        if (low.contains("bq51")) return "TI " + up + " (Qi)";
+        if (low.contains("s2miw") || low.equals("mfc")) return "Samsung " + up + " (Qi)";
+        if (low.contains("wireless") || psyName.contains("wireless")) return "Contrôleur Qi Sans-fil";
+        return raw.replace(',', ' ').replace('_', ' ').replace('-', ' ').trim().toUpperCase(Locale.US);
+    }
+
+    private static String prettifyProtocol(String raw) {
+        String u = raw.toUpperCase(Locale.US).replace("POWER_SUPPLY_", "");
+        if (u.contains("PD_PPS") || u.equals("PPS")) return "USB PD PPS";
+        if (u.contains("USB_PD") || u.equals("PD")) return "USB Power Delivery";
+        if (u.contains("HVDCP_3P5")) return "Quick Charge 4 / 3.5";
+        if (u.contains("HVDCP_3")) return "Quick Charge 3.0";
+        if (u.contains("HVDCP")) return "Quick Charge 2.0 (HVDCP)";
+        if (u.contains("DCP")) return "USB DCP (BC 1.2)";
+        if (u.contains("CDP")) return "USB CDP (Data + Charge)";
+        if (u.contains("SDP")) return "USB SDP (Port PC)";
+        if (u.equals("C")) return "USB Type-C";
+        if (u.contains("WIRELESS") || u.contains("WLC")) return "Sans-fil (Qi)";
+        return raw;
+    }
+
+    private static String mapStatus(int s) {
+        switch (s) {
+            case BatteryManager.BATTERY_STATUS_CHARGING: return "En charge";
+            case BatteryManager.BATTERY_STATUS_DISCHARGING: return "Sur batterie";
+            case BatteryManager.BATTERY_STATUS_FULL: return "Chargée";
+            case BatteryManager.BATTERY_STATUS_NOT_CHARGING: return "En pause";
+            default: return "Inconnu";
+        }
+    }
+
+    private static String translateStatus(String s) {
+        if ("Charging".equalsIgnoreCase(s)) return "En charge";
+        if ("Discharging".equalsIgnoreCase(s)) return "Sur batterie";
+        if ("Full".equalsIgnoreCase(s)) return "Chargée";
+        if ("Not charging".equalsIgnoreCase(s)) return "En pause";
+        return s;
+    }
+
+    private static String mapHealth(int h) {
+        switch (h) {
+            case BatteryManager.BATTERY_HEALTH_GOOD: return "Bonne";
+            case BatteryManager.BATTERY_HEALTH_OVERHEAT: return "Surchauffe";
+            case BatteryManager.BATTERY_HEALTH_COLD: return "Froid";
+            case BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE: return "Surtension";
+            case BatteryManager.BATTERY_HEALTH_DEAD: return "Usée";
+            default: return "Normale";
+        }
+    }
+
+    private static List<String> splitLines(String raw) {
+        List<String> list = new ArrayList<>(96);
+        int start = 0;
+        int len = raw.length();
+        for (int i = 0; i < len; i++) {
+            if (raw.charAt(i) == '\n') {
+                list.add(raw.substring(start, i));
+                start = i + 1;
+            }
+        }
+        if (start < len) list.add(raw.substring(start));
+        return list;
+    }
+
+    private static long parseLong(String s, long def) {
+        if (s == null || s.isEmpty()) return def;
+        try { return Long.parseLong(s.trim()); } catch (Throwable t) { return def; }
+    }
+
+    private static void addUnique(List<String> list, String item) {
+        if (item != null && !item.isEmpty() && !list.contains(item)) list.add(item);
+    }
+}

@@ -1,0 +1,556 @@
+package com.reborn.power;
+
+import android.Manifest;
+import android.app.Activity;
+import android.appwidget.AppWidgetManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.view.MotionEvent;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.widget.Toast;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Reborne — Ultra-Slim SurfaceView Host for the 100% Pure-ASM Native UI Engine.
+ * Zero Java View hierarchy, zero Skia, zero EGL/GL!
+ * All rendering, charts, animations, scrolling, hit-testing, and settings execute in AArch64 ASM.
+ */
+public final class MainActivity extends Activity implements ShizukuBridge.Listener, SurfaceHolder.Callback {
+    private static final long[] HIST_RANGES = {3600L, 21600L, 86400L, 604800L};
+
+    private SurfaceView surfaceView;
+    private Handler mainH, pollH, renderH;
+    private HandlerThread pollThread, renderThread;
+    private PowerCollector collector;
+    private ConsumptionAnalyzer consoAnalyzer;
+
+    private final long[] telBuf = new long[48];
+    private final StringBuilder strBuilder = new StringBuilder(1024);
+
+    private volatile boolean active, surfaceReady, pendingElevReset, hasFlow;
+    private volatile int pollGen, activeTab, histRangeIdx, histMode, topInsetPx, botInsetPx;
+    private boolean amoled, flowDetailed, showSettings, pendingOverlay;
+    private int overlayAlpha = 90;
+    private long cachedPollMs = 1000L, lastWidgetMs, lastHistMs, lastAnimMs;
+    private int phaseMilli = 0;
+    private TelemetrySnapshot lastSnap;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        amoled = RebornPrefs.isAmoled(this);
+        flowDetailed = RebornPrefs.isFlowDetailed(this);
+        overlayAlpha = RebornPrefs.getOverlayAlpha(this);
+        cachedPollMs = RebornPrefs.getPollIntervalMs(this);
+        mainH = new Handler(Looper.getMainLooper());
+        applyBarColors();
+
+        surfaceView = new SurfaceView(this);
+        surfaceView.getHolder().addCallback(this);
+        surfaceView.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                topInsetPx = in.getSystemWindowInsetTop();
+                botInsetPx = in.getSystemWindowInsetBottom();
+                if (surfaceReady) {
+                    final SurfaceHolder h = surfaceView.getHolder();
+                    renderH.post(new Runnable() {
+                        @Override public void run() {
+                            NativeCore.nativeUiSetSurface(h.getSurface(), surfaceView.getWidth(), surfaceView.getHeight(), topInsetPx, botInsetPx);
+                            NativeCore.nativeUiRender(phaseMilli);
+                        }
+                    });
+                }
+                return in;
+            }
+        });
+        setContentView(surfaceView);
+
+        renderThread = new HandlerThread("reborne-asm-ui", android.os.Process.THREAD_PRIORITY_DISPLAY);
+        renderThread.start();
+        renderH = new Handler(renderThread.getLooper());
+
+        pollThread = new HandlerThread("reborne-poll", android.os.Process.THREAD_PRIORITY_DEFAULT);
+        pollThread.start();
+        pollH = new Handler(pollThread.getLooper());
+
+        TelemetrySnapshot cached = RebornPrefs.loadCachedSnapshotIfFresh(this, 600_000L);
+        if (cached != null) { lastSnap = cached; pushTelemetry(cached); }
+        pushPrefs();
+
+        pollH.post(new Runnable() {
+            @Override public void run() {
+                initCollectors();
+                ShizukuBridge.tryRequestBinder(MainActivity.this);
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            }
+        });
+
+        ShizukuBridge.addListener(this);
+        AdbBridge.addListener(this);
+    }
+
+    private void initCollectors() {
+        if (collector == null) collector = new PowerCollector(this);
+        if (consoAnalyzer == null) consoAnalyzer = new ConsumptionAnalyzer(this);
+    }
+
+    private void applyBarColors() {
+        Window w = getWindow();
+        int bg = amoled ? Color.BLACK : 0xFF070B13;
+        w.setStatusBarColor(bg);
+        w.setNavigationBarColor(bg);
+        if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
+    }
+
+    private void pushPrefs() {
+        boolean elev = lastSnap != null && lastSnap.privilegeMode != TelemetrySnapshot.MODE_ANDROID_API;
+        boolean shizVis = !elev && ShizukuBridge.isManagerInstalled(this);
+        int flags = (amoled ? 1 : 0)
+                | (flowDetailed ? 2 : 0)
+                | (MonitorService.isRunning() ? 4 : 0)
+                | (OverlayService.isRunning() ? 8 : 0)
+                | (AdbBridge.isReady() ? 16 : 0)
+                | (shizVis ? 32 : 0)
+                | (ShizukuBridge.isBinderAlive() ? 64 : 0)
+                | (showSettings ? 128 : 0)
+                | (activeTab == 1 ? 256 : 0);
+        NativeCore.nativeUiSetPrefs(flags, overlayAlpha, (int) cachedPollMs);
+    }
+
+    private void requestRender() {
+        if (!surfaceReady || renderH == null) return;
+        renderH.removeCallbacks(renderOnce);
+        renderH.post(renderOnce);
+    }
+
+    private final Runnable renderOnce = new Runnable() {
+        @Override public void run() {
+            if (surfaceReady) NativeCore.nativeUiRender(phaseMilli);
+        }
+    };
+
+    // Eco 6 FPS energy-particle ticker (ONLY when Tab 0 visible & power flow active — 0 FPS when idle!)
+    private final Runnable animTick = new Runnable() {
+        @Override public void run() {
+            if (!active || !surfaceReady || activeTab != 0 || showSettings || !hasFlow) return;
+            long now = SystemClock.uptimeMillis();
+            int dt = lastAnimMs == 0 ? 166 : (int) Math.min(250L, now - lastAnimMs);
+            lastAnimMs = now;
+            phaseMilli = (phaseMilli + (dt * 55) / 100) % 1000;
+            NativeCore.nativeUiRender(phaseMilli);
+            renderH.postDelayed(this, 166L);
+        }
+    };
+
+    private void syncAnimLoop() {
+        if (renderH == null) return;
+        renderH.removeCallbacks(animTick);
+        if (active && surfaceReady && activeTab == 0 && !showSettings && hasFlow) {
+            lastAnimMs = SystemClock.uptimeMillis();
+            renderH.postDelayed(animTick, 166L);
+        }
+    }
+
+    // ---- SURFACE CALLBACKS ----
+
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {}
+
+    @Override
+    public void surfaceChanged(final SurfaceHolder holder, int format, final int width, final int height) {
+        surfaceReady = true;
+        renderH.post(new Runnable() {
+            @Override public void run() {
+                NativeCore.nativeUiSetSurface(holder.getSurface(), width, height, topInsetPx, botInsetPx);
+                pushPrefs();
+                NativeCore.nativeUiRender(phaseMilli);
+                syncAnimLoop();
+            }
+        });
+    }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        surfaceReady = false;
+        renderH.removeCallbacksAndMessages(null);
+        renderH.post(new Runnable() {
+            @Override public void run() { NativeCore.nativeUiSetSurface(null, 0, 0, 0, 0); }
+        });
+    }
+
+    // ---- TOUCH DISPATCH TO PURE ASM ----
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        int a = e.getActionMasked();
+        int act = (a == MotionEvent.ACTION_DOWN) ? 0 : (a == MotionEvent.ACTION_MOVE ? 1 : (a == MotionEvent.ACTION_UP ? 2 : 3));
+        int res = NativeCore.nativeUiTouch(act, (int) e.getX(), (int) e.getY());
+        if (res != 0) handleUiAction(res);
+        return true;
+    }
+
+    private void handleUiAction(int act) {
+        if (act >= 1020 && act <= 1100) {
+            overlayAlpha = act - 1000;
+            RebornPrefs.setOverlayAlpha(this, overlayAlpha);
+            if (OverlayService.isRunning()) {
+                startService(new Intent(this, OverlayService.class).setAction(OverlayService.ACTION_REFRESH_THEME));
+            }
+            requestRender();
+            return;
+        }
+        switch (act) {
+            case 1: case 3: handleShizukuTap(); break;
+            case 2: case 18: toggleNotif(); break;
+            case 4:
+                flowDetailed = !flowDetailed;
+                RebornPrefs.setFlowDetailed(this, flowDetailed);
+                pushPrefs();
+                requestRender();
+                break;
+            case 5:
+                activeTab = 0; pushPrefs(); requestRender(); syncAnimLoop();
+                break;
+            case 6:
+                activeTab = 1; pushPrefs(); refreshHistoryAsync(); refreshConsoAsync(false); syncAnimLoop();
+                break;
+            case 7: case 8: case 9: case 10:
+                histRangeIdx = act - 7; refreshHistoryAsync();
+                break;
+            case 11: case 12: case 13:
+                histMode = act - 11; refreshHistoryAsync();
+                break;
+            case 14: refreshConsoAsync(true); break;
+            case 15:
+                try { startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)); } catch (Throwable ignored) {}
+                break;
+            case 16:
+                amoled = !amoled;
+                RebornPrefs.setAmoled(this, amoled);
+                applyBarColors();
+                pushPrefs();
+                requestRender();
+                if (OverlayService.isRunning()) startService(new Intent(this, OverlayService.class).setAction(OverlayService.ACTION_REFRESH_THEME));
+                pollH.post(new Runnable() { @Override public void run() { WidgetUpdater.updateAll(MainActivity.this, lastSnap); } });
+                break;
+            case 17:
+                if (OverlayService.isRunning()) {
+                    RebornPrefs.setOverlayEnabled(this, false);
+                    stopService(new Intent(this, OverlayService.class));
+                } else reqOverlay();
+                mainH.postDelayed(new Runnable() { @Override public void run() { pushPrefs(); requestRender(); } }, 200);
+                break;
+            case 19: case 20: case 21:
+                cachedPollMs = (act == 19) ? 500L : (act == 20 ? 1000L : 2000L);
+                RebornPrefs.setPollIntervalMs(this, cachedPollMs);
+                pushPrefs(); requestRender();
+                break;
+            case 22:
+                ClipboardManager cb = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cb != null) { cb.setPrimaryClip(ClipData.newPlainText("Reborne ADB", AdbBridge.ADB_COMMAND)); toast("Commande ADB copiée !"); }
+                break;
+            case 23:
+                HistoryStore.get(this).clear();
+                toast("Historique vidé (0 Ko)");
+                if (activeTab == 1) refreshHistoryAsync();
+                break;
+            case 24: pinWidget(WidgetMiniProvider.class); break;
+            case 25: pinWidget(WidgetFullProvider.class); break;
+            case 26:
+                requestRender();
+                break;
+            case 27:
+                showSettings = !showSettings;
+                pushPrefs();
+                requestRender();
+                syncAnimLoop();
+                break;
+        }
+    }
+
+    // ---- LIFECYCLE & POLLING ----
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pendingOverlay) {
+            pendingOverlay = false;
+            if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) startOverlay();
+        }
+        active = true;
+        pushPrefs();
+        final int gen = ++pollGen;
+        pollH.removeCallbacksAndMessages(null);
+        pollH.post(new Runnable() { @Override public void run() { runPollTick(gen); } });
+        if (activeTab == 1) { refreshHistoryAsync(); refreshConsoAsync(false); }
+        syncAnimLoop();
+    }
+
+    @Override
+    protected void onPause() {
+        active = false;
+        pollGen++;
+        if (pollH != null) pollH.removeCallbacksAndMessages(null);
+        if (renderH != null) renderH.removeCallbacks(animTick);
+        if (lastSnap != null) RebornPrefs.cacheSnapshot(this, lastSnap);
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        ShizukuBridge.removeListener(this);
+        AdbBridge.removeListener(this);
+        active = false;
+        pollGen++;
+        if (pollH != null) pollH.removeCallbacksAndMessages(null);
+        if (pollThread != null) pollThread.quitSafely();
+        if (renderH != null) renderH.removeCallbacksAndMessages(null);
+        if (renderThread != null) renderThread.quitSafely();
+        if (collector != null) collector.close();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onShizukuStateChanged() {
+        pendingElevReset = true;
+        if (active && activeTab == 1) refreshConsoAsync(true);
+    }
+
+    private void runPollTick(final int gen) {
+        if (!active || gen != pollGen) return;
+        initCollectors();
+        if (pendingElevReset) { pendingElevReset = false; collector.resetElevation(); }
+        TelemetrySnapshot s = collector.sample();
+        lastSnap = s;
+        pushTelemetry(s);
+        pushPrefs();
+
+        long now = System.currentTimeMillis();
+        if (now - lastWidgetMs >= 5000L) {
+            lastWidgetMs = now;
+            RebornPrefs.cacheSnapshot(this, s);
+            WidgetUpdater.updateAll(this, s);
+        }
+        if (activeTab == 1 && now - lastHistMs >= 5000L) {
+            lastHistMs = now;
+            HistoryStore.get(this).pushToNativeUi(HIST_RANGES[histRangeIdx], histRangeIdx, histMode);
+        }
+
+        boolean flow = s.pInMw > 40 || Math.abs(s.pBatMw) > 20 || s.pSysMw > 20;
+        if (flow != hasFlow) { hasFlow = flow; syncAnimLoop(); }
+        requestRender();
+
+        if (active && gen == pollGen) {
+            pollH.postDelayed(new Runnable() { @Override public void run() { runPollTick(gen); } }, cachedPollMs);
+        }
+    }
+
+    private void refreshHistoryAsync() {
+        if (pollH == null) return;
+        pollH.post(new Runnable() {
+            @Override public void run() {
+                lastHistMs = System.currentTimeMillis();
+                HistoryStore.get(MainActivity.this).pushToNativeUi(HIST_RANGES[histRangeIdx], histRangeIdx, histMode);
+                requestRender();
+            }
+        });
+    }
+
+    private void refreshConsoAsync(final boolean force) {
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                initCollectors();
+                ConsumptionAnalyzer.Report r = consoAnalyzer.fetch(force);
+                if (r == null) return;
+                int sCnt = Math.min(8, r.subsystems.size());
+                int aCnt = Math.min(8, r.apps.size());
+                int[] vals = new int[(sCnt + aCnt) * 2];
+                StringBuilder sb = new StringBuilder(512);
+                String src = r.fromBatteryStats ? ("BatteryStats (" + r.sourceLabel + ") • " + Math.round(r.totalDrainMah) + " mAh")
+                        : (r.needsUsagePermission ? "Autorisez l'accès utilisation pour voir vos applis"
+                        : ("UsageStats 24h • ~" + Math.round(r.totalDrainMah) + " mAh"));
+                sb.append(src).append('\0');
+                for (int i = 0; i < sCnt; i++) {
+                    ConsumptionAnalyzer.SubItem it = r.subsystems.get(i);
+                    vals[i * 2] = (int) Math.round(it.mah * 10.0);
+                    vals[i * 2 + 1] = it.color;
+                    sb.append(it.label).append('\0');
+                }
+                for (int i = 0; i < aCnt; i++) {
+                    ConsumptionAnalyzer.AppItem a = r.apps.get(i);
+                    vals[(sCnt + i) * 2] = (int) Math.round(a.mah * 10.0);
+                    vals[(sCnt + i) * 2 + 1] = a.pct;
+                    sb.append(a.name).append('\0');
+                }
+                int fl = (r.fromBatteryStats ? 1 : 0) | (r.needsUsagePermission ? 2 : 0);
+                NativeCore.nativeUiUpdateConso(fl, (int) Math.round(r.totalDrainMah * 10.0), sCnt, aCnt,
+                        vals, sb.toString().getBytes(StandardCharsets.UTF_8));
+                requestRender();
+            }
+        }, "reborne-conso");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void pushTelemetry(TelemetrySnapshot s) {
+        boolean wlc = (s.pluggedType & BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0 || s.activeProtocol.contains("Sans-fil");
+        boolean directPps = s.plugged && (s.activeProtocol.contains("PPS")
+                || s.protocolBadges.contains("Charge Directe (2:1)") || s.protocolBadges.contains("PD PPS Actif"));
+        SubsystemEstimator.Breakdown b = s.subsystems;
+        long fl = (s.plugged ? 1L : 0L) | (wlc ? 2L : 0L) | (s.hasLiveVbus ? 4L : 0L)
+                | (s.hasLiveInputCurrent ? 8L : 0L) | (s.pInEstimated ? 16L : 0L) | (s.pSysEstimated ? 32L : 0L)
+                | (s.hasBuckOutput ? 64L : 0L) | (s.aiclActive ? 128L : 0L) | (s.isThrottled ? 256L : 0L)
+                | (s.isEffPmicEstimated() ? 512L : 0L) | (s.vSysMeasured ? 1024L : 0L) | (directPps ? 2048L : 0L)
+                | (b != null && b.calibrated ? 4096L : 0L);
+
+        telBuf[0] = fl; telBuf[1] = s.vInUv; telBuf[2] = s.iInUa; telBuf[3] = s.pInMw;
+        telBuf[4] = s.vInMaxUv; telBuf[5] = s.iInMaxUa; telBuf[6] = s.iInputLimitUa;
+        telBuf[7] = s.rInMohm; telBuf[8] = s.rInMethod;
+        telBuf[9] = s.vBatUv; telBuf[10] = s.iBatUa; telBuf[11] = s.iBatAvgUa; telBuf[12] = s.pBatMw;
+        telBuf[13] = s.vOcvUv; telBuf[14] = s.rBatMohm; telBuf[15] = s.rBatMethod;
+        telBuf[16] = s.pSysMw; telBuf[17] = s.pBatOutMw; telBuf[18] = s.pChgMw; telBuf[19] = s.pLossMw;
+        telBuf[20] = s.effPmicPermille; telBuf[21] = s.effGlobalPermille;
+        telBuf[22] = s.socPercent; telBuf[23] = s.tempDeciC; telBuf[24] = s.throttlePercent;
+        telBuf[25] = Math.round(s.chargeRatePctPerHr * 10f); telBuf[26] = s.etaMinutes; telBuf[27] = s.vSysUv;
+        telBuf[28] = s.chargeFullUah / 1000L; telBuf[29] = s.chargeDesignUah / 1000L;
+        telBuf[30] = s.cycleCount; telBuf[31] = s.privilegeMode;
+        if (b != null) {
+            telBuf[32] = b.screenMw; telBuf[33] = b.cpuMw; telBuf[34] = b.modemMw; telBuf[35] = b.wifiMw;
+            telBuf[36] = b.btMw; telBuf[37] = b.nfcMw; telBuf[38] = b.gpsSensorsMw; telBuf[39] = b.otherMw;
+            telBuf[40] = b.cpuLoadPct; telBuf[41] = b.screenBrightnessPct;
+        }
+        telBuf[42] = Float.isNaN(s.tempCpuC) ? -9999 : Math.round(s.tempCpuC * 10f);
+        telBuf[43] = Float.isNaN(s.tempGpuC) ? -9999 : Math.round(s.tempGpuC * 10f);
+        telBuf[44] = Float.isNaN(s.tempPmicC) ? -9999 : Math.round(s.tempPmicC * 10f);
+        telBuf[45] = Float.isNaN(s.tempPumpC) ? -9999 : Math.round(s.tempPumpC * 10f);
+        telBuf[46] = Float.isNaN(s.tempQiC) ? -9999 : Math.round(s.tempQiC * 10f);
+        telBuf[47] = Float.isNaN(s.tempSkinC) ? -9999 : Math.round(s.tempSkinC * 10f);
+
+        String tcpc = "USB-C", buck = "PMIC Buck", pump = "Aucune", fg = "Fuel Gauge", soc = "SoC", wlcC = "Bobine Qi";
+        StringBuilder chipsSb = new StringBuilder();
+        for (TelemetrySnapshot.ChipInfo c : s.chips) {
+            String rl = c.role.toLowerCase(Locale.US);
+            String m = c.model.replace("Maxim ", "").replace("Renesas / IDT ", "IDT ").replace("NXP ", "");
+            if (rl.contains("usb-c") || rl.contains("tcpc")) tcpc = m;
+            else if (rl.contains("direct") || rl.contains("pps")) pump = m;
+            else if (rl.contains("sans-fil") || rl.contains("wlc")) wlcC = m;
+            else if (rl.contains("buck")) buck = m;
+            else if (rl.contains("fuel")) fg = m;
+            else if (rl.contains("soc")) soc = m;
+
+            String tmp = "";
+            if ((rl.contains("buck") || rl.contains("tcpc")) && !Float.isNaN(s.tempPmicC)) tmp = Fmt.f1(s.tempPmicC) + "°C";
+            else if (rl.contains("direct") && !Float.isNaN(s.tempPumpC)) tmp = Fmt.f1(s.tempPumpC) + "°C";
+            else if (rl.contains("sans-fil") && !Float.isNaN(s.tempQiC)) tmp = Fmt.f1(s.tempQiC) + "°C";
+            else if (rl.contains("fuel")) tmp = Fmt.d1(s.tempDeciC) + "°C";
+            else if (rl.contains("soc") && !Float.isNaN(s.tempCpuC)) tmp = "CPU " + Math.round(s.tempCpuC) + "°C";
+            chipsSb.append(c.role).append('|').append(c.model).append('|').append(tmp).append('\n');
+        }
+
+        strBuilder.setLength(0);
+        strBuilder.append(s.getModeLabel()).append('\0')                               // 0
+                  .append(s.activeProtocol).append('\0')                               // 1
+                  .append(s.throttleReason == null ? "" : s.throttleReason).append('\0') // 2
+                  .append(s.statusStr).append('\0')                                    // 3
+                  .append(s.techStr).append(" • ").append(s.healthStr).append('\0')    // 4
+                  .append(join(s.protocolBadges)).append('\0')                         // 5
+                  .append(s.pdProfiles.isEmpty() ? "" : ("PDO: " + join(s.pdProfiles))).append('\0') // 6
+                  .append(tcpc).append('\0').append(buck).append('\0').append(pump).append('\0')     // 7..9
+                  .append(fg).append('\0').append(soc).append('\0').append(wlcC).append('\0')        // 10..12
+                  .append(chipsSb).append('\0')                                        // 13
+                  .append(AdbBridge.ADB_COMMAND).append('\0')                          // 14
+                  .append(NativeCore.getArchBadge()).append(" • Pure ASM UI").append('\0'); // 15
+
+        NativeCore.nativeUiUpdateTelemetry(telBuf, strBuilder.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String join(List<String> l) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < l.size(); i++) { if (i > 0) sb.append(" • "); sb.append(l.get(i)); }
+        return sb.toString();
+    }
+
+    // ---- OS ACTIONS ----
+
+    private void handleShizukuTap() {
+        if (AdbBridge.isReady()) { toast("Mode ADB actif (UID " + AdbBridge.getUid() + ")"); pendingElevReset = true; return; }
+        ShizukuBridge.tryRequestBinder(this);
+        if (ShizukuBridge.isReady()) { toast("Shizuku actif"); pendingElevReset = true; return; }
+        if (ShizukuBridge.isBinderAlive()) ShizukuBridge.requestPermission(102);
+        else toast("Ouvrez ⚙ pour copier la commande ADB");
+    }
+
+    private void toggleNotif() {
+        if (MonitorService.isRunning()) {
+            stopService(new Intent(this, MonitorService.class));
+            mainH.postDelayed(new Runnable() { @Override public void run() { pushPrefs(); requestRender(); } }, 200);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
+            return;
+        }
+        startMonitor();
+    }
+
+    private void startMonitor() {
+        Intent i = new Intent(this, MonitorService.class);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+        mainH.postDelayed(new Runnable() { @Override public void run() { pushPrefs(); requestRender(); } }, 200);
+    }
+
+    private void reqOverlay() {
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+            pendingOverlay = true;
+            toast("Autorisez la superposition pour Reborne");
+            try { startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))); }
+            catch (Throwable ignored) {}
+            return;
+        }
+        startOverlay();
+    }
+
+    private void startOverlay() {
+        Intent i = new Intent(this, OverlayService.class);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+    }
+
+    private void pinWidget(Class<?> cls) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            AppWidgetManager awm = AppWidgetManager.getInstance(this);
+            if (awm != null && awm.isRequestPinAppWidgetSupported()) {
+                awm.requestPinAppWidget(new ComponentName(this, cls), null, null);
+                return;
+            }
+        }
+        toast("Ajoutez le widget depuis votre écran d'accueil");
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] p, int[] r) {
+        super.onRequestPermissionsResult(req, p, r);
+        if (req == 101 && r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) startMonitor();
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+}

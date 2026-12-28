@@ -1,0 +1,10 @@
+build/
+*.apk
+*.idsig
+*.zip
+*.keystore
+*.o
+*.so
+*.class
+*.dex
+.DS_Store
