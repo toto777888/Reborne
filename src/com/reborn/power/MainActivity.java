@@ -131,7 +131,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 | (flowDetailed ? 2 : 0)
                 | (MonitorService.isRunning() ? 4 : 0)
                 | (OverlayService.isRunning() ? 8 : 0)
-                | (AdbBridge.isReady() ? 16 : 0)
+                | ((AdbBridge.isReady() || PowerCollector.isRootGranted()) ? 16 : 0)
                 | (shizVis ? 32 : 0)
                 | (ShizukuBridge.isBinderAlive() ? 64 : 0)
                 | (showSettings ? 128 : 0)
@@ -590,11 +590,20 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     // ---- OS ACTIONS ----
 
     private void handleShizukuTap() {
-        if (AdbBridge.isReady()) { toast("Mode ADB actif (UID " + AdbBridge.getUid() + ")"); pendingElevReset = true; return; }
+        if (PowerCollector.isRootGranted()) {
+            toast("Mode ROOT actif (UID 0)");
+            pendingElevReset = true;
+            return;
+        }
+        pendingElevReset = true;
+        if (AdbBridge.isReady()) {
+            toast("Tentative Root (sinon ADB UID " + AdbBridge.getUid() + ")…");
+            return;
+        }
         ShizukuBridge.tryRequestBinder(this);
-        if (ShizukuBridge.isReady()) { toast("Shizuku actif"); pendingElevReset = true; return; }
+        if (ShizukuBridge.isReady()) { toast("Shizuku actif"); return; }
         if (ShizukuBridge.isBinderAlive()) ShizukuBridge.requestPermission(102);
-        else toast("Ouvrez ⚙ pour copier la commande ADB");
+        else toast("Demande Root… (ou ouvrez ⚙ pour ADB)");
     }
 
     private void toggleNotif() {

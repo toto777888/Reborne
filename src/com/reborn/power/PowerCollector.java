@@ -33,16 +33,23 @@ public final class PowerCollector {
             "while read c;do " +
             "if [ \"$c\" = D ];then " +
             "for d in /sys/class/power_supply/*;do [ -e \"$d\" ]||continue;echo \"@CHIP:${d##*/}|$(readlink -f \"$d\" 2>/dev/null)|$(cat \"$d/device/name\" 2>/dev/null)|$(cat \"$d/device/modalias\" 2>/dev/null)\";done;" +
+            "for b in i2c platform;do t=i2c;[ \"$b\" = platform ]&&t=plat;for drv in /sys/bus/$b/drivers/*;do [ -d \"$drv\" ]||continue;n=\"${drv##*/}\";" +
+            "case \"$n\" in *chg*|*charg*|*fgu*|*fuel*|*gauge*|*pmic*|*typec*|*tcpc*|*afc*|*wlc*|*wireless*|*pump*|*sgm415*|*bq25*|*bq24*|*bq27*|*sy697*|*upm6*|*eta69*|*fan540*|*rt94*|*rt975*|*rt171*|*hl70*|*hl71*|*mp27*|*sc85*|*sc898*|*ln800*|*nu21*|*nu16*|*pca946*|*max77*|*max17*|*s2mu*|*s2mp*|*s2mg*|*s2asl*|*s2miw*|*sm57*|*sm54*|*sm56*|*smb1*|*mt63*|*cw201*|*cw221*|*lc709*|*fusb30*|*ptn51*|*tusb32*|*husb31*|*wusb38*|*p941*|*p922*|*p938*|*stwlc*|*cps40*|*sc27xx-reg*|*sc27xx-pd*|*sc2730*|*cpudvfs*) " +
+            "for ch in \"$drv\"/*;do cn=\"${ch##*/}\";case \"$cn\" in bind|unbind|uevent|module) continue;;esac;[ \"$t\" = i2c ]&&case \"$cn\" in [0-9]*-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]);;*) continue;;esac;echo \"@DRV:$t|$n|$cn\";break;done;;esac;done;done;" +
             "for p in /sys/devices/platform/*/*/*/usb_power_delivery/pd* /sys/class/usb_power_delivery/pd*;do [ -d \"$p\" ]||continue;echo \"@PD_REV:$(cat \"$p/revision\" 2>/dev/null)\";" +
             "for k in \"$p\"/source-capabilities/* \"$p\"/sink-capabilities/*;do [ -d \"$k\" ]||continue;echo \"@PD_CAP:${k##*/}|$(cat \"$k/voltage\" 2>/dev/null)|$(cat \"$k/maximum_current\" \"$k/operational_current\" 2>/dev/null|head -n1)\";done;done;" +
             "echo \"@SOC:$(getprop ro.soc.manufacturer) $(getprop ro.soc.model) $(getprop ro.board.platform)\";" +
             "[ ! -r /sys/class/power_supply/battery/charge_full ]&&LC=$(dumpsys batterystats --charged 2>/dev/null|grep -m1 -E 'Last learned|Estimated battery capacity:'|sed -E 's/[^0-9]*([0-9]+).*/\\1/')&&[ -n \"$LC\" ]&&echo \"@BAT_LEARNED_MAH:$LC\";" +
             "echo " + MARKER + ";" +
             "elif [ \"$c\" = R ];then " +
-            "for d in /sys/class/power_supply/*;do [ -r \"$d/uevent\" ]||continue;echo \"@PSY:${d##*/}\";cat \"$d/uevent\" 2>/dev/null;done;" +
+            "for d in /sys/class/power_supply/*;do [ -r \"$d/uevent\" ]||continue;echo \"@PSY:${d##*/}\";cat \"$d/uevent\" 2>/dev/null;" +
+            "for x in usb_type voltage_max input_current_limit constant_charge_current voltage_ocv;do [ -r \"$d/$x\" ]&&echo \"POWER_SUPPLY_$(echo $x|tr a-z A-Z)=$(head -n1 \"$d/$x\" 2>/dev/null)\";done;done;" +
             "for f in resistance resistance_avg charge_details charging_speed charge_stage charge_limit constant_charge_current constant_charge_voltage;do [ -r /sys/class/power_supply/battery/$f ]&&echo \"@BAT_$f:$(head -n1 /sys/class/power_supply/battery/$f 2>/dev/null)\";done;" +
             "for f in real_type pd_active quick_charge_type;do [ -r /sys/class/power_supply/usb/$f ]&&echo \"@USB_$f:$(head -n1 /sys/class/power_supply/usb/$f 2>/dev/null)\";done;" +
             "[ -r /sys/class/power_supply/usb/device/non_compliant_reasons ]&&echo \"@USB_non_compliant:$(head -n1 /sys/class/power_supply/usb/device/non_compliant_reasons 2>/dev/null)\";" +
+            "echo " + MARKER + ";" +
+            "elif [ \"$c\" = T ];then " +
+            "dumpsys thermalservice 2>/dev/null|awk '/Current temperatures from HAL:/{s=1;buf=\"\";next}/Current cooling devices from HAL:/{s=2;buf=\"\";next}/Temperature static/{s=0;buf=\"\"}s==1{gsub(/\\r/,\"\");if(/Temperature\\{/){buf=$0}else if(buf!=\"\"){buf=buf $0}if(buf!=\"\"&&buf~/}/){v=buf;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);f=v+0;t=buf;sub(/.*mType=/,\"\",t);sub(/,.*/,\"\",t);i=t+0;n=buf;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);gsub(/^[ \\t]+|[ \\t]+$/,\"\",n);l=tolower(n);q=buf;sub(/.*mStatus=/,\"\",q);sub(/}.*/,\"\",q);u=q+0;buf=\"\";if(f>-30&&f<140){if(i==0||l~/^cpu|cputop|cluster[0-9]|big|mid|little|soc-thm|ank[0-9]|prometheus/){if(!hc||f>tc){tc=f;hc=1}}else if(i==1||l~/gpu|g3d|kgsl/){if(!hg||f>tg){tg=f;hg=1}}else if(i==9||l~/tpu|npu/){if(!ht||f>tt){tt=f;ht=1}}else if(i==3||l~/skin|board-thm/){if(!hs||f>ts){ts=f;hs=1}}else if(l~/qi_therm|wlc|wireless/){tq=f;hq=1}else if(l~/usb_pwr_therm2|cp_|pca946|charge_pump/){tp=f;hp=1}else if(l~/usb_pwr_therm|chg|pmic|pm8|quiet_therm|usb-thm/){if(!hm||l~/chg|usb_pwr_therm$/){tm=f;hm=1}}else if(l~/disp_therm|display|panel/){td=f;hd=1}}if(u>=1&&u>bs){bs=u;hot=n\" \"sprintf(\"%.1f\",f)\"°C\"}}}s==2&&/mType=1,/{v=$0;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);n=$0;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);if(v+0>0)cl=cl?cl\",\"n\"=\"v:n\"=\"v}END{if(cl)print \"@THERM_COOL:\"cl;if(hot)print \"@THERM_HOT:\"hot;c=\"\";if(hc)c=c\"cpu=\"sprintf(\"%.1f\",tc)\",\";if(hg)c=c\"gpu=\"sprintf(\"%.1f\",tg)\",\";if(ht)c=c\"tpu=\"sprintf(\"%.1f\",tt)\",\";if(hm)c=c\"pmic=\"sprintf(\"%.1f\",tm)\",\";if(hp)c=c\"pump=\"sprintf(\"%.1f\",tp)\",\";if(hq)c=c\"qi=\"sprintf(\"%.1f\",tq)\",\";if(hs)c=c\"skin=\"sprintf(\"%.1f\",ts)\",\";if(hd)c=c\"disp=\"sprintf(\"%.1f\",td)\",\";if(c)print \"@THERM_CHIPS:\"c}';" +
             "echo " + MARKER + ";elif [ \"$c\" = Q ];then break;fi;done\n";
 
     private static final String[] PUMP_KEYS = {
@@ -129,6 +136,9 @@ public final class PowerCollector {
     private int activeMode = TelemetrySnapshot.MODE_ANDROID_API;
     private boolean rootChecked = false;
     private boolean rootAvailable = false;
+    private static volatile boolean sRootGranted = false;
+    private long lastPipeThermMs = 0L;
+    private final Map<String, String> cachedPipeTherm = new HashMap<>();
 
     // Cached hardware discovery
     private final List<TelemetrySnapshot.ChipInfo> cachedChips = new ArrayList<>();
@@ -171,8 +181,15 @@ public final class PowerCollector {
         buildFallbackHardwareInfo();
     }
 
+    public static boolean isRootGranted() {
+        return sRootGranted;
+    }
+
     public synchronized void resetElevation() {
         closePipe();
+        rootChecked = false;
+        rootAvailable = false;
+        sRootGranted = false;
         discoveryDone = false;
     }
 
@@ -193,43 +210,61 @@ public final class PowerCollector {
         activeMode = TelemetrySnapshot.MODE_ANDROID_API;
     }
 
-    private boolean ensureElevatedPipe() {
-        if (pipeOut != null && pipeIn != null) {
-            if (activeMode == TelemetrySnapshot.MODE_ROOT && rootProc != null) return true;
-            if (activeMode == TelemetrySnapshot.MODE_SHIZUKU && shizukuProc != null && shizukuProc.isAlive()) return true;
+    private boolean ensureRootPipe() {
+        if (pipeOut != null && pipeIn != null && activeMode == TelemetrySnapshot.MODE_ROOT && rootProc != null) {
+            if (isProcessAlive(rootProc)) return true;
+            closePipe();
+            sRootGranted = false;
+        }
+        if (rootChecked && !rootAvailable) return false;
+        rootChecked = true;
+        String suBin = findSuBinary();
+        if (suBin == null) {
+            rootAvailable = false;
+            return false;
+        }
+        try {
+            // Interactive root shell works universally on Magisk (/debug_ramdisk/su, /product/bin/su), KernelSU, APatch, SuperSU!
+            Process p = new ProcessBuilder(suBin).redirectErrorStream(false).start();
+            OutputStream os = p.getOutputStream();
+            BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.US_ASCII), 4096);
+            String init = "id\n" + LOOP_SCRIPT + "D\n";
+            os.write(init.getBytes(StandardCharsets.US_ASCII));
+            os.flush();
+            List<String> lines = readUntilMarker(br);
+            boolean isUid0 = false;
+            if (lines != null) {
+                for (String l : lines) {
+                    if (l.contains("uid=0")) { isUid0 = true; break; }
+                }
+            }
+            if (isUid0 && lines != null && !lines.isEmpty()) {
+                closePipe();
+                rootProc = p;
+                pipeOut = os;
+                pipeIn = br;
+                activeMode = TelemetrySnapshot.MODE_ROOT;
+                rootAvailable = true;
+                sRootGranted = true;
+                parseDiscovery(lines);
+                discoveryDone = true;
+                return true;
+            }
+            p.destroy();
+            rootAvailable = false;
+            sRootGranted = false;
+        } catch (Throwable ignored) {
+            rootAvailable = false;
+            sRootGranted = false;
+        }
+        return false;
+    }
+
+    private boolean ensureShizukuPipe() {
+        if (pipeOut != null && pipeIn != null && activeMode != TelemetrySnapshot.MODE_ROOT && shizukuProc != null) {
+            if (shizukuProc.isAlive()) return true;
             closePipe();
         }
-
-        // Tier 1: Root (only probe once unless reset)
-        if (!rootChecked) {
-            rootChecked = true;
-            rootAvailable = checkSuExists();
-        }
-        if (rootAvailable) {
-            try {
-                Process p = new ProcessBuilder("su", "-c", "sh").redirectErrorStream(false).start();
-                OutputStream os = p.getOutputStream();
-                BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.US_ASCII), 4096);
-                os.write(LOOP_SCRIPT.getBytes(StandardCharsets.US_ASCII));
-                os.write("D\n".getBytes(StandardCharsets.US_ASCII));
-                os.flush();
-                List<String> lines = readUntilMarker(br);
-                if (lines != null && !lines.isEmpty()) {
-                    rootProc = p;
-                    pipeOut = os;
-                    pipeIn = br;
-                    activeMode = TelemetrySnapshot.MODE_ROOT;
-                    parseDiscovery(lines);
-                    discoveryDone = true;
-                    return true;
-                }
-                p.destroy();
-            } catch (Throwable ignored) {
-                rootAvailable = false;
-            }
-        }
-
-        // Tier 2: Shizuku
         if (ShizukuBridge.isReady()) {
             try {
                 ShizukuBridge.RemoteProc rp = ShizukuBridge.newProcess(new String[]{"sh"});
@@ -241,6 +276,7 @@ public final class PowerCollector {
                     os.flush();
                     List<String> lines = readUntilMarker(br);
                     if (lines != null) {
+                        closePipe();
                         shizukuProc = rp;
                         pipeOut = os;
                         pipeIn = br;
@@ -255,16 +291,49 @@ public final class PowerCollector {
                 }
             } catch (Throwable ignored) {}
         }
-
         return false;
     }
 
-    private boolean checkSuExists() {
-        String[] paths = {"/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su", "/data/adb/ksu/bin/su"};
-        for (String p : paths) {
-            if (new File(p).exists()) return true;
+    private static boolean isProcessAlive(Process p) {
+        try {
+            p.exitValue();
+            return false;
+        } catch (IllegalThreadStateException running) {
+            return true;
         }
-        return false;
+    }
+
+    static String findSuBinary() {
+        String[] paths = {
+                "/debug_ramdisk/su",
+                "/product/bin/su",
+                "/system/bin/su",
+                "/system/xbin/su",
+                "/sbin/su",
+                "/system_ext/bin/su",
+                "/vendor/bin/su",
+                "/odm/bin/su",
+                "/su/bin/su",
+                "/data/adb/ksu/bin/su",
+                "/data/adb/ap/bin/su"
+        };
+        for (String p : paths) {
+            try {
+                if (new File(p).exists()) return p;
+            } catch (Throwable ignored) {}
+        }
+        String pathEnv = System.getenv("PATH");
+        if (pathEnv != null) {
+            for (String dir : pathEnv.split(":")) {
+                if (dir == null || dir.isEmpty()) continue;
+                try {
+                    File f = new File(dir, "su");
+                    if (f.exists()) return f.getAbsolutePath();
+                } catch (Throwable ignored) {}
+            }
+        }
+        // Fallback to PATH exec("su") for KernelSU / APatch where su is invisible to stat() until executed!
+        return "su";
     }
 
     private List<String> sendCommand(String cmd) {
@@ -347,44 +416,40 @@ public final class PowerCollector {
             if (cc > 0) snap.chargeCounterUah = cc;
         }
 
-        // Try elevated ADB Daemon (zero-Shizuku!) -> Root -> Shizuku
+        // Strict privilege hierarchy: Root (UID 0) -> ADB (UID 2000) -> Shizuku (UID 2000) -> Direct ASM / Android API
         long rBatFgUohm = 0;
         Map<String, Map<String, String>> psyMap = null;
         Map<String, String> extraFields = new HashMap<>();
 
-        if (AdbBridge.isReady()) {
-            snap.privilegeMode = (AdbBridge.getUid() == 0)
-                    ? TelemetrySnapshot.MODE_ROOT
-                    : TelemetrySnapshot.MODE_ADB;
-            // Never block the very first live sample on hardware discovery — run asynchronously!
-            if (!discoveryDone && !discoveryInFlight) {
-                discoveryInFlight = true;
-                Thread dt = new Thread(() -> {
-                    try {
-                        String dRaw = AdbBridge.discover();
-                        if (dRaw != null && !dRaw.isEmpty()) {
-                            synchronized (PowerCollector.this) {
-                                parseDiscovery(splitLines(dRaw));
-                                discoveryDone = true;
-                            }
-                        }
-                    } finally {
-                        discoveryInFlight = false;
-                    }
-                }, "reborne-disc");
-                dt.setDaemon(true);
-                dt.start();
-            }
+        if (AdbBridge.isReady() && AdbBridge.getUid() == 0) {
+            snap.privilegeMode = TelemetrySnapshot.MODE_ROOT;
+            sRootGranted = true;
+            triggerAdbDiscoveryAsync();
             String liveRaw = AdbBridge.readLive();
             if (liveRaw != null && !liveRaw.isEmpty()) {
                 psyMap = parsePowerSupplies(splitLines(liveRaw), extraFields);
             }
-        } else if (ensureElevatedPipe()) {
+        } else if (ensureRootPipe()) {
+            snap.privilegeMode = TelemetrySnapshot.MODE_ROOT;
+            List<String> lines = sendCommand("R");
+            if (lines != null && !lines.isEmpty()) {
+                psyMap = parsePowerSupplies(lines, extraFields);
+            }
+            pollPipeThermal(extraFields);
+        } else if (AdbBridge.isReady()) {
+            snap.privilegeMode = TelemetrySnapshot.MODE_ADB;
+            triggerAdbDiscoveryAsync();
+            String liveRaw = AdbBridge.readLive();
+            if (liveRaw != null && !liveRaw.isEmpty()) {
+                psyMap = parsePowerSupplies(splitLines(liveRaw), extraFields);
+            }
+        } else if (ensureShizukuPipe()) {
             snap.privilegeMode = activeMode;
             List<String> lines = sendCommand("R");
             if (lines != null && !lines.isEmpty()) {
                 psyMap = parsePowerSupplies(lines, extraFields);
             }
+            pollPipeThermal(extraFields);
         }
 
         if (psyMap != null && !psyMap.isEmpty()) {
@@ -667,13 +732,52 @@ public final class PowerCollector {
         return result;
     }
 
+    private void triggerAdbDiscoveryAsync() {
+        if (!discoveryDone && !discoveryInFlight) {
+            discoveryInFlight = true;
+            Thread dt = new Thread(() -> {
+                try {
+                    String dRaw = AdbBridge.discover();
+                    if (dRaw != null && !dRaw.isEmpty()) {
+                        synchronized (PowerCollector.this) {
+                            parseDiscovery(splitLines(dRaw));
+                            discoveryDone = true;
+                        }
+                    }
+                } finally {
+                    discoveryInFlight = false;
+                }
+            }, "reborne-disc");
+            dt.setDaemon(true);
+            dt.start();
+        }
+    }
+
+    private void pollPipeThermal(Map<String, String> extraFields) {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastPipeThermMs >= 4_000L) {
+            lastPipeThermMs = now;
+            List<String> tl = sendCommand("T");
+            if (tl != null) {
+                cachedPipeTherm.clear();
+                for (String line : tl) {
+                    if (line.startsWith("@THERM_")) {
+                        int idx = line.indexOf(':');
+                        if (idx > 0) cachedPipeTherm.put(line.substring(1, idx), line.substring(idx + 1).trim());
+                    }
+                }
+            }
+        }
+        extraFields.putAll(cachedPipeTherm);
+    }
+
     private long applySysfsMap(TelemetrySnapshot snap, Map<String, Map<String, String>> psyMap,
                                Map<String, String> extra, int androidStatus, int healthCode) {
         long rBatFgUohm = 0;
 
         // 1. Battery & Fuel Gauge
         Map<String, String> bat = psyMap.get("battery");
-        Map<String, String> fg = firstPresent(psyMap, "maxfg", "bms", "fg", "max1720x", "qcom_fg", "mtk_gauge");
+        Map<String, String> fg = firstPresent(psyMap, "maxfg", "bms", "fg", "sc27xx-fgu", "max1720x", "qcom_fg", "mtk_gauge");
         Map<String, String> batSrc = bat != null ? bat : fg;
 
         if (batSrc != null) {
@@ -743,7 +847,7 @@ public final class PowerCollector {
         String activeInputName = "";
         String[] inputOrder = isWireless
                 ? new String[]{"wireless", "wlc", "dc"}
-                : new String[]{"usb", "pca9468-mains", "ac", "mains", "pc_port", "dc", "wireless", "wlc"};
+                : new String[]{"usb", "pca9468-mains", "sc2730_fast_charger", "sgm4154x_charger", "ac", "mains", "pc_port", "dc", "wireless", "wlc"};
         for (String name : inputOrder) {
             Map<String, String> m = psyMap.get(name);
             if (m != null && "1".equals(m.get("POWER_SUPPLY_ONLINE"))) {
@@ -912,8 +1016,8 @@ public final class PowerCollector {
         }
 
         Map<String, String> buck = directPumpOn
-                ? firstOnline(psyMap, "gcpm", "pca9468-mains", "main-charger", "charger", "mtk-master-charger", "mt6360_chg", "mt6375-chg")
-                : firstOnline(psyMap, "main-charger", "gcpm", "charger", "mtk-master-charger", "mt6360_chg", "mt6375-chg");
+                ? firstOnline(psyMap, "gcpm", "pca9468-mains", "main-charger", "sgm4154x_charger", "charger", "mtk-master-charger", "mt6360_chg", "mt6375-chg")
+                : firstOnline(psyMap, "main-charger", "sgm4154x_charger", "gcpm", "charger", "mtk-master-charger", "mt6360_chg", "mt6375-chg");
         if (buck != null && snap.plugged) {
             long vChg = normalizeVoltageUv(parseLong(buck.get("POWER_SUPPLY_VOLTAGE_NOW"), 0));
             long iChg = normalizeUnsignedCurrentUa(parseLong(buck.get("POWER_SUPPLY_CURRENT_NOW"), 0));
@@ -1386,6 +1490,19 @@ public final class PowerCollector {
                 }
             }
 
+            // Check Unisoc/Samsung fast-charger power_supply (sc2730_fast_charger / sgm4154x_charger)
+            Map<String, String> scFast = psyMap.get("sc2730_fast_charger");
+            if (scFast != null) {
+                long fVmax = normalizeVoltageUv(parseLong(scFast.get("POWER_SUPPLY_VOLTAGE_MAX"), 0));
+                String fUt = extractBracketed(scFast.get("POWER_SUPPLY_USB_TYPE"));
+                if (fVmax > snap.vInMaxUv) snap.vInMaxUv = fVmax;
+                if (fVmax >= 8_500_000L || (fUt != null && (fUt.contains("AFC") || fUt.contains("SFCP") || fUt.contains("PD") || fUt.contains("FAST")))) {
+                    primary = fUt != null && fUt.contains("PD") ? "USB Power Delivery" : "Samsung AFC / Fast Charge";
+                    addUnique(snap.protocolBadges, "Charge Rapide");
+                    if (fVmax >= 8_500_000L) addUnique(snap.protocolBadges, "HV " + Fmt.v1(fVmax));
+                }
+            }
+
             if (primary.isEmpty()) primary = "USB Standard";
             if (!cachedPdRevision.isEmpty()) {
                 addUnique(snap.protocolBadges, "USB PD " + cachedPdRevision);
@@ -1500,7 +1617,8 @@ public final class PowerCollector {
         String bus = extractBusAddress(realPath);
         String compat = extractCompatible(modalias);
         String raw = !compat.isEmpty() ? compat : (!devName.isEmpty() ? devName : psyName);
-        if (raw.isEmpty() || "battery".equals(psyName) || "dc".equals(psyName) || "gcpm_pps".equals(psyName)) return;
+        if (raw.isEmpty() || "battery".equals(psyName) || "dc".equals(psyName) || "gcpm_pps".equals(psyName)
+                || "charger-manager".equalsIgnoreCase(raw) || "charger-manager".equalsIgnoreCase(devName)) return;
 
         String role;
         String key;

@@ -3357,10 +3357,16 @@ render_tab0:
 
     mov     w0, #70
     add     w1, w20, #516
-    tst     x23, #16
-    adr     x2, .Ls_p_borne
-    adr     x9, .Ls_p_est
+    tst     x23, #16                    // pInEstimated?
+    beq     .Lt0_l3_real
+    tst     x23, #4                     // hasLiveVbus?
+    adr     x2, .Ls_p_est
+    adr     x9, .Ls_p_est_i
     csel    x2, x9, x2, ne
+    b       .Lt0_l3_sub_dr
+.Lt0_l3_real:
+    adr     x2, .Ls_p_borne
+.Lt0_l3_sub_dr:
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
@@ -4969,6 +4975,7 @@ render_tab0:
 .Ls_ma_slash:   .asciz "mA / "
 .Ls_p_borne:    .asciz "Puissance borne"
 .Ls_p_est:      .asciz "Estimée (sans VBUS)"
+.Ls_p_est_i:    .asciz "Estimée (sans I_VBUS)"
 .Ls_cable_borne:.asciz "Câble+borne (ΔV/ΔI)"
 .Ls_ocv_sp:     .asciz "OCV "
 .Ls_moy_sp:     .asciz "Moy "

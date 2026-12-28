@@ -88,7 +88,10 @@ public final class ConsumptionAnalyzer {
             return cachedReport;
         }
         Report r = null;
-        if (AdbBridge.isReady()) {
+        if (PowerCollector.isRootGranted() && !(AdbBridge.isReady() && AdbBridge.getUid() == 0)) {
+            r = fetchViaRoot();
+        }
+        if ((r == null || (r.subsystems.isEmpty() && r.apps.isEmpty())) && AdbBridge.isReady()) {
             String raw = AdbBridge.fetchBatteryStats();
             if (raw != null && !raw.isEmpty()) {
                 r = parseBatteryStatsRaw(raw, "ADB (UID " + AdbBridge.getUid() + ")");
@@ -103,6 +106,29 @@ public final class ConsumptionAnalyzer {
         cachedReport = r;
         lastFetchMs = now;
         return r;
+    }
+
+    private Report fetchViaRoot() {
+        String suBin = PowerCollector.findSuBinary();
+        if (suBin == null) return null;
+        java.lang.Process p = null;
+        StringBuilder sb = new StringBuilder(8192);
+        try {
+            p = new ProcessBuilder(suBin).start();
+            java.io.OutputStream os = p.getOutputStream();
+            os.write((AdbServer.BSTATS_CMD + "\nexit\n").getBytes(StandardCharsets.UTF_8));
+            os.flush();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8), 8192)) {
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line).append('\n');
+            }
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (p != null) { try { p.destroy(); } catch (Throwable ignored) {} }
+        }
+        if (sb.length() == 0) return null;
+        return parseBatteryStatsRaw(sb.toString(), "ROOT (UID 0)");
     }
 
     private Report fetchViaBatteryStats() {
