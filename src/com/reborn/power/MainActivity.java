@@ -510,17 +510,20 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         telBuf[46] = Float.isNaN(s.tempQiC) ? -9999 : Math.round(s.tempQiC * 10f);
         telBuf[47] = Float.isNaN(s.tempSkinC) ? -9999 : Math.round(s.tempSkinC * 10f);
 
-        String tcpc = "USB-C", buck = "PMIC Buck", pump = "Aucune", fg = "Fuel Gauge", soc = "SoC", wlcC = "Bobine Qi";
+        String tcpc = "USB-C", chgBuck = "", mainPmic = "", cpuBuck = "", pump = "Aucune", fg = "Fuel Gauge", soc = "SoC", wlcC = "Bobine Qi", fastIc = "";
+        boolean hasPump = false;
         StringBuilder chipsSb = new StringBuilder();
         for (TelemetrySnapshot.ChipInfo c : s.chips) {
             String rl = c.role.toLowerCase(Locale.US);
             String m = c.model.replace("Maxim ", "").replace("Renesas / IDT ", "IDT ").replace("NXP ", "")
                     .replace("SG Micro ", "").replace("Unisoc ", "");
             if (rl.contains("usb-c") || rl.contains("tcpc")) tcpc = m;
-            else if (rl.contains("direct") || rl.contains("pps")) pump = m;
+            else if (rl.contains("direct") || rl.contains("pps")) { pump = m; hasPump = true; }
             else if (rl.contains("sans-fil") || rl.contains("wlc")) wlcC = m;
-            else if (rl.contains("chargeur") && rl.contains("buck")) buck = m;
-            else if (rl.contains("pmic principal") && "PMIC Buck".equals(buck)) buck = m;
+            else if (rl.contains("chargeur") && rl.contains("buck")) chgBuck = m;
+            else if (rl.contains("pmic principal")) mainPmic = m;
+            else if (rl.contains("régulateur cpu")) cpuBuck = m;
+            else if (rl.contains("rapide") || rl.contains("afc")) fastIc = m;
             else if (rl.contains("fuel") || rl.contains("jauge")) fg = m;
             else if (rl.contains("soc")) soc = m;
 
@@ -546,6 +549,11 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
             chipsSb.append(c.role).append('|').append(c.model).append('|').append(det)
                    .append('|').append(tmp).append('|').append(tmpDeci).append('\n');
         }
+        String buck = !chgBuck.isEmpty() ? chgBuck : (!mainPmic.isEmpty() ? mainPmic : "PMIC Buck");
+        String pmicSys = (!chgBuck.isEmpty() && !mainPmic.isEmpty()) ? mainPmic : cpuBuck;
+        if (hasPump) telBuf[0] |= 262144L;
+        if (!pmicSys.isEmpty()) telBuf[0] |= 524288L;
+        if (!fastIc.isEmpty()) telBuf[0] |= 1048576L;
 
         StringBuilder chassisSb = new StringBuilder();
         if (!Float.isNaN(s.tempSkinC) || !Float.isNaN(s.tempDispC)) {
@@ -570,7 +578,9 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                   .append(chipsSb).append('\0')                                        // 13
                   .append(AdbBridge.ADB_COMMAND).append('\0')                          // 14
                   .append(NativeCore.getArchBadge()).append(" • Power Telemetry").append('\0') // 15
-                  .append(chassisSb).append('\0');                                     // 16
+                  .append(chassisSb).append('\0')                                      // 16
+                  .append(pmicSys).append('\0')                                        // 17
+                  .append(fastIc).append('\0');                                        // 18
 
         NativeCore.nativeUiUpdateTelemetry(telBuf, strBuilder.toString().getBytes(StandardCharsets.UTF_8));
     }
