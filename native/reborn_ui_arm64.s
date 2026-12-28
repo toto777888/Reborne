@@ -2044,6 +2044,11 @@ render_tab0:
     ldr     x1, [x22, #8]               // vInUv
     cmp     x1, #1000
     blt     .Lt0_vin_off
+    tst     x23, #4                     // hasLiveVbus?
+    bne     .Lt0_vin_nt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_vin_nt:
     mov     x9, #10000
     sdiv    x1, x1, x9
     mov     w2, #2
@@ -2171,13 +2176,81 @@ render_tab0:
     add     w26, w20, #480              // banner anchor
     b       .Lt0_throttle_chk
 
-    // ---- DETAILED ELECTRICAL SCHEMATIC (exact match to pixel_detailed_flow.png) ----
+    // ---- DETAILED ELECTRICAL SCHEMATIC (100% physically coherent routing!) ----
 .Lt0_detailed:
-    // Top Source Box: x=176, y+106, w=728, h=152, r=28
+    // Precompute coherent electrical state flags in [sp+232..248]:
+    // [sp+248]=pumpActive, [sp+244]=buckActive, [sp+240]=batState (0=iso,1=chg,2=dis),
+    // [sp+236]=fetClosed, [sp+232]=inCol
+    tst     x23, #1
+    cset    w27, ne                     // pluggedFlag
+
+    // inCol: Dim if unplugged, Violet if wireless, Cyan if USB
     tst     x23, #2
     ldr     w26, =C_CYAN
     ldr     w9, =C_VIO
     csel    w26, w9, w26, ne
+    cbnz    w27, .Lt0_d_incol_ok
+    ldr     w26, =C_DIM
+.Lt0_d_incol_ok:
+    str     w26, [sp, #232]
+
+    // pumpActive = plugged && directPps
+    mov     x10, #2049
+    and     x9, x23, x10
+    cmp     x9, x10
+    cset    w9, eq
+    str     w9, [sp, #248]
+
+    // buckActive = plugged && (!directPps || pSysMw > 50)
+    mov     w28, #0
+    cbz     w27, .Lt0_d_bkact_st
+    cbz     w9, .Lt0_d_bkact_1
+    ldr     x10, [x22, #128]            // pSysMw
+    cmp     x10, #50
+    cset    w28, gt
+    b       .Lt0_d_bkact_st
+.Lt0_d_bkact_1:
+    mov     w28, #1
+.Lt0_d_bkact_st:
+    str     w28, [sp, #244]
+
+    // batState: 1=charging (plugged && pBatMw >= 100), 2=discharging (pBatMw <= -100 || (!plugged && (pBatMw < -20 || pSysMw > 20))), 0=isolated
+    ldr     x10, [x22, #96]             // pBatMw signed
+    mov     w11, #0                     // default isolated
+    cbz     w27, .Lt0_d_bs_unpl
+    cmp     x10, #100
+    blt     .Lt0_d_bs_chkneg
+    mov     w11, #1                     // charging
+    b       .Lt0_d_bs_st
+.Lt0_d_bs_chkneg:
+    cmp     x10, #-100
+    bgt     .Lt0_d_bs_st
+    mov     w11, #2                     // discharging (deficit assist)
+    b       .Lt0_d_bs_st
+.Lt0_d_bs_unpl:
+    cmp     x10, #-20
+    blt     .Lt0_d_bs_dis
+    ldr     x12, [x22, #128]            // pSysMw
+    cmp     x12, #20
+    ble     .Lt0_d_bs_st
+.Lt0_d_bs_dis:
+    mov     w11, #2                     // discharging on battery
+.Lt0_d_bs_st:
+    str     w11, [sp, #240]
+
+    // fetClosed = (!pumpActive && batState != 0) || (pumpActive && batState == 2)
+    mov     w12, #0
+    cbz     w9, .Lt0_d_fet_nopmp
+    cmp     w11, #2
+    cset    w12, eq
+    b       .Lt0_d_fet_st
+.Lt0_d_fet_nopmp:
+    cmp     w11, #0
+    cset    w12, ne
+.Lt0_d_fet_st:
+    str     w12, [sp, #236]
+
+    // Top Source Box: x=176, y+106, w=728, h=152, r=28
     mov     w0, #176
     add     w1, w20, #106
     mov     w2, #728
@@ -2186,7 +2259,7 @@ render_tab0:
     mov     w5, w26
     bl      ui_tint_box
 
-    // Line 1: "PORT USB-C • MAX77759 TCPC" or "BOBINE QI SANS-FIL • ..."
+    // Line 1: "PORT USB-C • ..." or "BOBINE QI SANS-FIL • ..."
     mov     x0, sp
     tst     x23, #2
     bne     .Lt0_d_qi
@@ -2210,13 +2283,20 @@ render_tab0:
     mov     w0, #540
     add     w1, w20, #122
     mov     x2, sp
-    mov     w3, w26
+    ldr     w3, [sp, #232]
     mov     w4, #5
     mov     w5, #1
     bl      ui_text
 
-    // Line 2: "5.03V • 0.27A • 1.35 W"
+    // Line 2: "~5.00V • 0.96 A • ~4.80 W" (or "Débranché" when unplugged)
     mov     x0, sp
+    tst     x23, #1
+    beq     .Lt0_d_src2_unpl
+    tst     x23, #4                     // hasLiveVbus?
+    bne     .Lt0_d_src2_vnt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_d_src2_vnt:
     ldr     x1, [x22, #8]
     mov     x9, #10000
     sdiv    x1, x1, x9
@@ -2230,13 +2310,26 @@ render_tab0:
     bl      fmt_curr
     adr     x1, .Ls_dot_sp
     bl      fmt_str
+    tst     x23, #16                    // pInEstimated?
+    beq     .Lt0_d_src2_pnt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_d_src2_pnt:
     ldr     x1, [x22, #24]
     mov     w2, #0
     bl      fmt_watts
+    b       .Lt0_d_src2_dr
+.Lt0_d_src2_unpl:
+    adr     x1, .Ls_debr
+    bl      fmt_str
+.Lt0_d_src2_dr:
     mov     w0, #540
     add     w1, w20, #156
     mov     x2, sp
+    tst     x23, #1
     ldr     w3, =C_TXT
+    ldr     w9, =C_DIM
+    csel    w3, w3, w9, ne
     mov     w4, #1
     mov     w5, #1
     bl      ui_text
@@ -2267,23 +2360,14 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Continuous Z-routing buses (zero jumps at corners!):
+    // Continuous Z-routing buses:
     // Top Source (540, y+258) -> midY (y+292) -> Left Buck (296, y+328) & Right Pump (784, y+328)
-    tst     x23, #1
-    cset    w27, ne                     // pluggedFlag
-    mov     x10, #2049
-    and     x9, x23, x10
-    cmp     x9, x10
-    cset    w9, eq                      // pumpActive = plugged && directPps
-    str     w9, [sp, #248]
-
-    tst     x23, #2048
-    cset    w10, eq
-    and     w28, w27, w10               // buckActive = plugged && !directPps
-
-    // Draw inactive branch FIRST (dashed), then active branch ON TOP with smooth continuous orbs!
+    // Draw inactive branch FIRST (dashed), then active branch(es) ON TOP!
+    ldr     w9, [sp, #248]              // pumpActive
+    ldr     w28, [sp, #244]             // buckActive
+    ldr     w26, [sp, #232]             // inCol
     cbnz    w9, .Lt0_bus_pps_top
-    // Pump inactive (dashed): (540, y+258) -> y+292 -> (784, y+328)
+    // Pump inactive (dashed)
     mov     w0, #540
     add     w1, w20, #258
     add     w2, w20, #292
@@ -2307,16 +2391,22 @@ render_tab0:
     b       .Lt0_bus_done
 
 .Lt0_bus_pps_top:
-    // Buck inactive (dashed)
+    // Direct PPS 2:1: Buck STILL powers V_SYS if buckActive, while Pump directly charges Battery!
     mov     w0, #540
     add     w1, w20, #258
     add     w2, w20, #292
     mov     w3, #296
     add     w4, w20, #328
+    cbnz    w28, .Lt0_bus_pps_bk_on
     ldr     w5, =C_DIM
     mov     w6, #8
+    b       .Lt0_bus_pps_bk_go
+.Lt0_bus_pps_bk_on:
+    ldr     w5, =C_AMB
+    mov     w6, #1
+.Lt0_bus_pps_bk_go:
     bl      ui_flow_bus
-    // Pump active (solid+orbs in Cyan/Violet)
+    // Pump active (solid+orbs in Violet)
     mov     w0, #540
     add     w1, w20, #258
     add     w2, w20, #292
@@ -2328,26 +2418,39 @@ render_tab0:
 
 .Lt0_bus_done:
     // Middle Row Boxes (y+328, h=174): Left Buck (x=76, w=440) & Right Pump (x=564, w=440)
+    ldr     w28, [sp, #244]             // buckActive
+    ldr     w9, [sp, #248]              // pumpActive
     mov     w0, #76
     add     w1, w20, #328
     mov     w2, #440
     mov     w3, #174
     mov     w4, #28
-    cbnz    w28, .Lt0_bk_on
-    ldr     w5, =C_DIM
-    b       .Lt0_bk_box
-.Lt0_bk_on:
+    cbz     w28, .Lt0_bk_dim
+    cbnz    w9, .Lt0_bk_amb
     ldr     w5, =C_EMR
+    b       .Lt0_bk_box
+.Lt0_bk_amb:
+    ldr     w5, =C_AMB
+    b       .Lt0_bk_box
+.Lt0_bk_dim:
+    ldr     w5, =C_DIM
 .Lt0_bk_box:
     bl      ui_tint_box
 
     mov     w0, #296
     add     w1, w20, #344
     adr     x2, .Ls_pmic_buck
+    ldr     w28, [sp, #244]
+    ldr     w9, [sp, #248]
+    cbz     w28, .Lt0_bk_t_dim
+    cbnz    w9, .Lt0_bk_t_amb
     ldr     w3, =C_EMR
-    ldr     w9, =C_DIM
-    cbnz    w28, .Lt0_bk_t1
-    mov     w3, w9
+    b       .Lt0_bk_t1
+.Lt0_bk_t_amb:
+    ldr     w3, =C_AMB
+    b       .Lt0_bk_t1
+.Lt0_bk_t_dim:
+    ldr     w3, =C_DIM
 .Lt0_bk_t1:
     mov     w4, #5
     mov     w5, #1
@@ -2363,9 +2466,10 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Buck metrics (exact original): "η ~91.0% • -0.28 W" (or "EN VEILLE" when unplugged)
+    // Buck metrics: "η ~91.0% • -0.28 W" (or "EN VEILLE" when !buckActive)
     mov     x0, sp
-    cbnz    w27, .Lt0_bk_val_on
+    ldr     w28, [sp, #244]
+    cbnz    w28, .Lt0_bk_val_on
     adr     x1, .Ls_en_veille
     bl      fmt_str
     b       .Lt0_bk_m_dr
@@ -2403,12 +2507,16 @@ render_tab0:
     mov     w0, #296
     add     w1, w20, #414
     mov     x2, sp
+    ldr     w28, [sp, #244]
+    cmp     w28, #0
     ldr     w3, =C_TXT
+    ldr     w9, =C_SUB
+    csel    w3, w3, w9, ne
     mov     w4, #2
     mov     w5, #1
     bl      ui_text
 
-    // Buck bottom subtitle (exact original): "26.4°C • Buck" or "26.4°C • Bypass"
+    // Buck bottom subtitle: "26.4°C • Buck" / "26.4°C • Bypass" / "26.4°C • Rail V_SYS" / "26.4°C • Veille"
     mov     x0, sp
     ldr     x9, [x22, #352]             // tel[44] = tempPmicC*10
     mov     x10, #-9000
@@ -2420,23 +2528,43 @@ render_tab0:
     bl      fmt_dec
     adr     x1, .Ls_degc_dot
     bl      fmt_str
-    ldr     x9, [x22, #96]
-    cmp     x9, #0
-    cneg    x9, x9, lt
-    cmp     x9, #100
+    ldr     w28, [sp, #244]
+    cbz     w28, .Lt0_bk_s_v
+    ldr     w9, [sp, #248]              // pumpActive
+    cbnz    w9, .Lt0_bk_s_vs
+    ldr     w10, [sp, #240]             // batState
+    cbz     w10, .Lt0_bk_s_byp
     adr     x1, .Ls_buck_w
-    adr     x10, .Ls_bypass_w
-    csel    x1, x10, x1, lt
+    b       .Lt0_bk_s_app
+.Lt0_bk_s_v:
+    adr     x1, .Ls_veille_w
+    b       .Lt0_bk_s_app
+.Lt0_bk_s_vs:
+    adr     x1, .Ls_rail_vsys_s
+    b       .Lt0_bk_s_app
+.Lt0_bk_s_byp:
+    adr     x1, .Ls_bypass_w
+.Lt0_bk_s_app:
     bl      fmt_str
     b       .Lt0_bk_sub_dr
 .Lt0_bk_sub_notmp:
-    ldr     x9, [x22, #96]
-    cmp     x9, #0
-    cneg    x9, x9, lt
-    cmp     x9, #100
+    ldr     w28, [sp, #244]
+    cbz     w28, .Lt0_bk_nt_v
+    ldr     w9, [sp, #248]
+    cbnz    w9, .Lt0_bk_nt_vs
+    ldr     w10, [sp, #240]
+    cbz     w10, .Lt0_bk_nt_byp
     adr     x1, .Ls_reg_buck
-    adr     x10, .Ls_bypass_vsys
-    csel    x1, x10, x1, lt
+    b       .Lt0_bk_nt_app
+.Lt0_bk_nt_v:
+    adr     x1, .Ls_veille_dc
+    b       .Lt0_bk_nt_app
+.Lt0_bk_nt_vs:
+    adr     x1, .Ls_rail_vsys_s
+    b       .Lt0_bk_nt_app
+.Lt0_bk_nt_byp:
+    adr     x1, .Ls_bypass_vsys
+.Lt0_bk_nt_app:
     bl      fmt_str
 .Lt0_bk_sub_dr:
     mov     w0, #296
@@ -2498,7 +2626,7 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Pump bottom subtitle (exact original): "26.3°C • Condens. 2:1"
+    // Pump bottom subtitle: "26.3°C • Condens. 2:1"
     mov     x0, sp
     ldr     x9, [x22, #360]             // tel[45] = tempPumpC*10
     mov     x10, #-9000
@@ -2525,49 +2653,117 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Middle Vertical & Split BATT-FET Horizontal Bus (y+502 .. y+612)
+    // ========================================================================
+    // SPLIT JUNCTION ROUTING AT y+556 (L=(296, y+556), R=(784, y+556))
+    // Zero dead-ends, zero phantom current from EN VEILLE blocks!
+    // ========================================================================
+    // 1) Upper-Left: Buck (296, y+502) -> Node L (296, y+556)
+    ldr     w28, [sp, #244]             // buckActive
+    ldr     w9, [sp, #248]              // pumpActive
+    ldr     w10, [sp, #240]             // batState
     mov     w0, #296
     add     w1, w20, #502
     mov     w2, #296
-    add     w3, w20, #612
+    add     w3, w20, #556
+    cbz     w28, .Lt0_ul_off
+    // Active down from Buck: Emerald when Buck charges battery (!pump && chg), else Amber
+    cbnz    w9, .Lt0_ul_amb
+    cmp     w10, #1
+    bne     .Lt0_ul_amb
+    ldr     w4, =C_EMR
+    b       .Lt0_ul_on
+.Lt0_ul_amb:
     ldr     w4, =C_AMB
+.Lt0_ul_on:
     mov     w5, #1
+    b       .Lt0_ul_go
+.Lt0_ul_off:
+    ldr     w4, =C_DIM
+    mov     w5, #8                      // inactive dashed
+.Lt0_ul_go:
     bl      ui_flow_wire
 
+    // 2) Lower-Left: Node L (296, y+556) -> Rail V_SYS (296, y+612)
+    ldr     x9, [x22, #128]             // pSysMw
+    mov     w0, #296
+    add     w1, w20, #556
+    mov     w2, #296
+    add     w3, w20, #612
+    cmp     x9, #20
+    ble     .Lt0_ll_off
+    tst     x23, #1                     // plugged?
+    ldr     w4, =C_AMB
+    ldr     w10, =C_COR                 // on battery -> continuous Coral from Bat->FET->V_SYS
+    csel    w4, w4, w10, ne
+    mov     w5, #1
+    b       .Lt0_ll_go
+.Lt0_ll_off:
+    ldr     w4, =C_DIM
+    mov     w5, #8
+.Lt0_ll_go:
+    bl      ui_flow_wire
+
+    // 3) Upper-Right: Pump 2:1 (784, y+502) -> Node R (784, y+556)
+    ldr     w9, [sp, #248]              // pumpActive
     mov     w0, #784
     add     w1, w20, #502
     mov     w2, #784
-    add     w3, w20, #612
-    ldr     w9, [sp, #248]
-    cmp     w9, #0
+    add     w3, w20, #556
+    cbz     w9, .Lt0_ur_off
     ldr     w4, =C_VIO
-    ldr     w10, =C_DIM
-    csel    w4, w4, w10, ne
-    mov     w5, w9
-    cbnz    w9, .Lt0_dw_rdrop
-    orr     w5, w5, #8
-.Lt0_dw_rdrop:
+    mov     w5, #1
+    b       .Lt0_ur_go
+.Lt0_ur_off:
+    ldr     w4, =C_DIM
+    mov     w5, #8
+.Lt0_ur_go:
     bl      ui_flow_wire
 
-    // Cleanly split BATT-FET horizontal bus on BOTH sides of pill (296->378 & 702->784) so orbs never clip under pill!
-    ldr     x9, [x22, #96]
-    cmp     x9, #0
-    cneg    x10, x9, lt
-    cmp     x10, #100
-    cset    w26, ge                     // fetClosed
+    // 4) Lower-Right: Node R (784, y+556) <-> Fuel Gauge / Batterie (784, y+612)
+    ldr     w9, [sp, #248]              // pumpActive
+    ldr     w10, [sp, #240]             // batState (0=iso, 1=chg, 2=dis)
+    mov     w0, #784
+    add     w1, w20, #556
+    mov     w2, #784
+    add     w3, w20, #612
+    cmp     w10, #2                     // discharging? -> Coral UP (reverse)
+    beq     .Lt0_lr_dis
+    cbnz    w9, .Lt0_lr_pmp             // pumpActive && !dis -> Violet DOWN
+    cmp     w10, #1                     // Buck charging -> Emerald DOWN
+    beq     .Lt0_lr_chg
+    ldr     w4, =C_DIM                  // isolated -> dashed grey
+    mov     w5, #8
+    b       .Lt0_lr_go
+.Lt0_lr_pmp:
+    ldr     w4, =C_VIO
+    mov     w5, #1
+    b       .Lt0_lr_go
+.Lt0_lr_chg:
+    ldr     w4, =C_EMR
+    mov     w5, #1
+    b       .Lt0_lr_go
+.Lt0_lr_dis:
+    ldr     w4, =C_COR
+    mov     w5, #3                      // active + reverse (UP out of Battery!)
+.Lt0_lr_go:
+    bl      ui_flow_wire
+
+    // 5) Horizontal BATT-FET Bus on BOTH sides of pill (296->378 & 702->784)
+    ldr     w26, [sp, #236]             // fetClosed
+    ldr     w10, [sp, #240]             // batState
     cbz     w26, .Lt0_fet_iso_wire
-    cmp     x9, #0
-    ldr     w27, =C_EMR
-    ldr     w10, =C_COR
-    csel    w27, w10, w27, lt
+    cmp     w10, #2
+    beq     .Lt0_fet_dis_wire
+    ldr     w27, =C_EMR                 // Buck -> BATT-FET -> Bat (L->R)
     mov     w28, #1
-    cmp     x9, #0
-    bge     .Lt0_fet_wgo
-    orr     w28, w28, #2
+    b       .Lt0_fet_wgo
+.Lt0_fet_dis_wire:
+    ldr     w27, =C_COR                 // Bat -> BATT-FET -> V_SYS (R->L)
+    mov     w28, #3                     // active + reverse!
     b       .Lt0_fet_wgo
 .Lt0_fet_iso_wire:
     ldr     w27, =C_AMB
-    mov     w28, #8
+    mov     w28, #8                     // dashed
 .Lt0_fet_wgo:
     mov     w0, #296
     add     w1, w20, #556
@@ -2584,6 +2780,55 @@ render_tab0:
     mov     w5, w28
     bl      ui_flow_wire
 
+    // Crisp electrical junction dots at L=(296, y+556) and R=(784, y+556)
+    ldr     w28, [sp, #244]             // buckActive
+    ldr     w10, [sp, #240]             // batState
+    cbnz    w28, .Lt0_jdot_l
+    cmp     w10, #2
+    bne     .Lt0_jdot_r_chk
+.Lt0_jdot_l:
+    ldr     w9, [sp, #248]
+    tst     x23, #1
+    beq     .Lt0_jdl_cor
+    cbnz    w9, .Lt0_jdl_amb
+    cmp     w10, #1
+    bne     .Lt0_jdl_amb
+    ldr     w3, =C_EMR
+    b       .Lt0_jdl_dr
+.Lt0_jdl_amb:
+    ldr     w3, =C_AMB
+    b       .Lt0_jdl_dr
+.Lt0_jdl_cor:
+    ldr     w3, =C_COR
+.Lt0_jdl_dr:
+    mov     w0, #296
+    add     w1, w20, #556
+    mov     w2, #6
+    bl      ui_circle
+
+.Lt0_jdot_r_chk:
+    ldr     w9, [sp, #248]              // pumpActive
+    ldr     w10, [sp, #240]             // batState
+    cbnz    w9, .Lt0_jdot_r
+    cbz     w10, .Lt0_fet_pill
+.Lt0_jdot_r:
+    cmp     w10, #2
+    beq     .Lt0_jdr_cor
+    cbnz    w9, .Lt0_jdr_vio
+    ldr     w3, =C_EMR
+    b       .Lt0_jdr_dr
+.Lt0_jdr_vio:
+    ldr     w3, =C_VIO
+    b       .Lt0_jdr_dr
+.Lt0_jdr_cor:
+    ldr     w3, =C_COR
+.Lt0_jdr_dr:
+    mov     w0, #784
+    add     w1, w20, #556
+    mov     w2, #6
+    bl      ui_circle
+
+.Lt0_fet_pill:
     // Opaque BATT-FET Pill centered cleanly between left & right wires (x=378, y+528, w=324, h=56, r=28)
     tst     w24, #1
     ldr     w5, =C_CARD_DARK
@@ -2627,7 +2872,7 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // SoC + CPU temp (exact original): "Google Tensor • 37°C"
+    // SoC + CPU temp: "Unisoc Tiger T618 • 32°C"
     mov     w0, #11
     bl      get_str
     mov     x1, x0
@@ -2673,7 +2918,7 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // V_SYS voltage + current subtitle (exact original): "~4.37V • 117mA"
+    // V_SYS voltage + current subtitle: "~4.37V • 117mA"
     mov     x0, sp
     tst     x23, #1024
     bne     .Lt0_d_vs_m
@@ -2709,13 +2954,22 @@ render_tab0:
     bl      ui_text
 
     // Bottom Right: FUEL GAUGE • BATTERIE (x=564, y+612, w=440, h=178, r=28)
-    ldr     x9, [x22, #96]
-    cmp     x9, #0
+    ldr     w9, [sp, #248]              // pumpActive
+    ldr     w10, [sp, #240]             // batState (0=iso, 1=chg, 2=dis)
+    cbz     w10, .Lt0_fg_iso_c
+    cmp     w10, #2
+    beq     .Lt0_fg_dis_c
+    cbnz    w9, .Lt0_fg_vio_c
     ldr     w27, =C_EMR
-    ldr     w10, =C_COR
-    csel    w27, w10, w27, lt
-    cbnz    w26, .Lt0_fg_col
-    ldr     w27, =C_CYAN                // isolated -> cyan like pixel_detailed_flow.png!
+    b       .Lt0_fg_col
+.Lt0_fg_vio_c:
+    ldr     w27, =C_VIO
+    b       .Lt0_fg_col
+.Lt0_fg_dis_c:
+    ldr     w27, =C_COR
+    b       .Lt0_fg_col
+.Lt0_fg_iso_c:
+    ldr     w27, =C_CYAN
 .Lt0_fg_col:
     mov     w0, #564
     add     w1, w20, #612
@@ -2733,7 +2987,7 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // "MAX77759 Fuel Gauge • 150mΩ"
+    // "SC2730 Fuel Gauge • 150mΩ"
     mov     w0, #10
     bl      get_str
     mov     x1, x0
@@ -2758,10 +3012,16 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Main battery KPI ("+3.17 W" or "ISOLÉE (100%)")
+    // Main battery KPI ("+3.17 W" or dynamic "ISOLÉE (xx%)")
     mov     x0, sp
-    cbnz    w26, .Lt0_fg_pw
-    adr     x1, .Ls_isolee
+    ldr     w10, [sp, #240]             // batState
+    cbnz    w10, .Lt0_fg_pw
+    adr     x1, .Ls_isolee_pfx
+    bl      fmt_str
+    ldr     x1, [x22, #176]             // socPercent
+    mov     w2, #0
+    bl      fmt_int
+    adr     x1, .Ls_pct_cp
     bl      fmt_str
     b       .Lt0_fg_dr
 .Lt0_fg_pw:
@@ -2806,18 +3066,30 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Routing Summary Footnote (y+810)
+    // Routing Summary Footnote (y+810) — covers all 6 physical states + Qi wireless!
     mov     w0, #540
     add     w1, w20, #810
     tst     x23, #1
     beq     .Lt0_rt_bat
-    tst     x23, #2048
-    bne     .Lt0_rt_pps
-    cbz     w26, .Lt0_rt_byp
+    ldr     w9, [sp, #248]              // pumpActive
+    cbnz    w9, .Lt0_rt_pps
+    ldr     w10, [sp, #240]             // batState
+    cbz     w10, .Lt0_rt_byp
+    cmp     w10, #2
+    beq     .Lt0_rt_def
+    tst     x23, #2                     // wireless?
     adr     x2, .Ls_rt_buck
+    adr     x11, .Ls_rt_qi_buck
+    csel    x2, x11, x2, ne
+    b       .Lt0_rt_dr
+.Lt0_rt_def:
+    adr     x2, .Ls_rt_deficit
     b       .Lt0_rt_dr
 .Lt0_rt_byp:
+    tst     x23, #2
     adr     x2, .Ls_rt_bypass
+    adr     x11, .Ls_rt_qi_byp
+    csel    x2, x11, x2, ne
     b       .Lt0_rt_dr
 .Lt0_rt_pps:
     adr     x2, .Ls_rt_pps
@@ -2965,6 +3237,15 @@ render_tab0:
     b       .Lt0_l1_s_dr
 .Lt0_l1_fb:
     mov     x0, sp
+    tst     x23, #1                     // plugged?
+    beq     .Lt0_l1_fb_u
+    tst     x23, #4                     // hasLiveVbus?
+    adr     x1, .Ls_v_nom_est
+    adr     x9, .Ls_v_live_only
+    csel    x1, x9, x1, ne
+    bl      fmt_str
+    b       .Lt0_l1_s_dr
+.Lt0_l1_fb_u:
     adr     x1, .Ls_debr
     bl      fmt_str
 .Lt0_l1_s_dr:
@@ -3020,11 +3301,30 @@ render_tab0:
     ldr     w3, =C_AMB
     b       .Lt0_l2_s_dr
 .Lt0_l2_max:
+    ldr     x1, [x22, #40]              // iInMaxUa
+    mov     x9, #10000
+    cmp     x1, x9
+    blt     .Lt0_l2_nomax
     adr     x1, .Ls_max_sp
     bl      fmt_str
     ldr     x1, [x22, #40]
     mov     w2, #0
     bl      fmt_curr
+    ldr     w3, =C_DIM
+    b       .Lt0_l2_s_dr
+.Lt0_l2_nomax:
+    tst     x23, #1                     // plugged?
+    beq     .Lt0_l2_unpl
+    tst     x23, #16                    // pInEstimated?
+    adr     x1, .Ls_i_mes_vbus
+    adr     x9, .Ls_i_est_eta
+    csel    x1, x9, x1, ne
+    bl      fmt_str
+    ldr     w3, =C_DIM
+    b       .Lt0_l2_s_dr
+.Lt0_l2_unpl:
+    adr     x1, .Ls_aucune_src
+    bl      fmt_str
     ldr     w3, =C_DIM
 .Lt0_l2_s_dr:
     mov     w0, #70
@@ -4570,7 +4870,7 @@ render_tab0:
 .section .rodata
 .align 4
 .Lf_001:        .float 0.001
-.Lf_016:        .float 0.16
+.Lf_016:        .float 0.10
 .Lf_255_u:      .float 255.0
 
 .Ls_reborne:    .asciz "REBORNE"
@@ -4594,6 +4894,9 @@ render_tab0:
 .Ls_actif_caps: .asciz "ACTIF"
 .Ls_buck_w:     .asciz "Buck"
 .Ls_bypass_w:   .asciz "Bypass"
+.Ls_veille_w:   .asciz "Veille"
+.Ls_veille_dc:  .asciz "Convertisseur en veille"
+.Ls_rail_vsys_s:.asciz "Rail V_SYS"
 .Ls_cond_short: .asciz "Condens. 2:1"
 .Ls_bat_sp:     .asciz "Bat "
 .Ls_sys_dot:    .asciz " • Sys "
@@ -4629,9 +4932,12 @@ render_tab0:
 .Ls_rail_vsys:  .asciz "RAIL SYSTÈME (V_SYS)"
 .Ls_vsys_pfx:   .asciz "Rail V_SYS "
 .Ls_fg_bat:     .asciz "FUEL GAUGE • BATTERIE"
-.Ls_isolee:     .asciz "ISOLÉE (100%)"
+.Ls_isolee_pfx: .asciz "ISOLÉE ("
 .Ls_rt_buck:    .asciz "Routage : USB → Buck → V_SYS + BATT-FET → Bat"
+.Ls_rt_qi_buck: .asciz "Routage : Bobine Qi → Buck → V_SYS + BATT-FET → Bat"
 .Ls_rt_bypass:  .asciz "Routage : USB → Buck → V_SYS  |  BATT-FET ouvert (bat. isolée)"
+.Ls_rt_qi_byp:  .asciz "Routage : Bobine Qi → Buck → V_SYS  |  BATT-FET ouvert"
+.Ls_rt_deficit: .asciz "Routage : USB → Buck + Appoint Batterie → Rail V_SYS"
 .Ls_rt_pps:     .asciz "Routage : USB → Pompe 2:1 (Direct PPS) → Bat + Buck → V_SYS"
 .Ls_rt_bat:     .asciz "Routage : Batterie → BATT-FET → Rail V_SYS (sur batterie)"
 .Ls_thr_hdr:    .asciz "CHARGE BRIDÉE PAR LE CHARGEUR (-"
@@ -4650,6 +4956,11 @@ render_tab0:
 .Ls_max_sp:     .asciz "Max "
 .Ls_v_reel:     .asciz " V (VBUS réel)"
 .Ls_v_est:      .asciz " V (estimé)"
+.Ls_v_nom_est:  .asciz "Nominal (VBUS estimé)"
+.Ls_v_live_only:.asciz "VBUS réel"
+.Ls_i_mes_vbus: .asciz "Mesuré VBUS"
+.Ls_i_est_eta:  .asciz "Estimé (Bat+Sys / η)"
+.Ls_aucune_src: .asciz "Aucune source"
 .Ls_aicl_pfx:   .asciz "⚠ AICL "
 .Ls_ma_slash:   .asciz "mA / "
 .Ls_p_borne:    .asciz "Puissance borne"

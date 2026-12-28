@@ -265,7 +265,49 @@ public final class AdbServer {
                         .append('|').append(devName).append('|').append(modalias).append('\n');
             }
         }
+        // Universal bound I2C & platform driver scan (works even when /sys/class/power_supply is SELinux-blocked!)
+        scanBoundDrivers(sb, "/sys/bus/i2c/drivers", "i2c");
+        scanBoundDrivers(sb, "/sys/bus/platform/drivers", "plat");
         return sb.toString();
+    }
+
+    private static void scanBoundDrivers(StringBuilder sb, String dirPath, String busTag) {
+        File[] drvs = new File(dirPath).listFiles();
+        if (drvs == null) return;
+        boolean isI2c = "i2c".equals(busTag);
+        for (File drv : drvs) {
+            String dn = drv.getName();
+            String low = dn.toLowerCase(java.util.Locale.US);
+            if (!isPowerDriverName(low)) continue;
+            File[] children = drv.listFiles();
+            if (children == null) continue;
+            for (File ch : children) {
+                String cn = ch.getName();
+                if ("bind".equals(cn) || "unbind".equals(cn) || "uevent".equals(cn) || "module".equals(cn)) continue;
+                if (isI2c && !cn.matches("\\d+-[0-9a-fA-F]{4}")) continue;
+                sb.append("@DRV:").append(busTag).append('|').append(dn).append('|').append(cn).append('\n');
+                break;
+            }
+        }
+    }
+
+    private static boolean isPowerDriverName(String low) {
+        return low.contains("chg") || low.contains("charg") || low.contains("fgu") || low.contains("fuel")
+                || low.contains("gauge") || low.contains("pmic") || low.contains("typec") || low.contains("tcpc")
+                || low.contains("afc") || low.contains("wlc") || low.contains("wireless") || low.contains("pump")
+                || low.contains("sgm415") || low.contains("bq25") || low.contains("bq24") || low.contains("bq27")
+                || low.contains("sy697") || low.contains("upm69") || low.contains("upm67") || low.contains("eta69")
+                || low.contains("fan540") || low.contains("rt94") || low.contains("rt975") || low.contains("rt171")
+                || low.contains("hl70") || low.contains("hl71") || low.contains("mp27") || low.contains("sc85")
+                || low.contains("sc898") || low.contains("ln800") || low.contains("nu21") || low.contains("nu16")
+                || low.contains("pca946") || low.contains("max77") || low.contains("max17") || low.contains("s2mu")
+                || low.contains("s2mp") || low.contains("s2mg") || low.contains("s2asl") || low.contains("s2miw")
+                || low.contains("sm57") || low.contains("sm54") || low.contains("sm56") || low.contains("smb1")
+                || low.contains("mt63") || low.contains("cw201") || low.contains("cw221") || low.contains("lc709")
+                || low.contains("fusb30") || low.contains("ptn51") || low.contains("tusb32") || low.contains("husb31")
+                || low.contains("wusb38") || low.contains("p941") || low.contains("p922") || low.contains("p938")
+                || low.contains("stwlc") || low.contains("cps40") || low.contains("sc27xx-reg")
+                || low.contains("sc27xx-pd") || low.contains("sc2730") || low.contains("cpudvfs");
     }
 
     private static String resolveDtChipFromPath(String path) {
@@ -393,18 +435,23 @@ public final class AdbServer {
     private static String queryThermalHal() {
         return execShell(
                 "dumpsys thermalservice 2>/dev/null|awk '" +
-                "/Current temperatures from HAL:/{s=1;next}/Current cooling devices from HAL:/{s=2;next}/Temperature static/{s=0}" +
-                "s==1&&/Temperature\\{/{v=$0;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);f=v+0;t=$0;sub(/.*mType=/,\"\",t);sub(/,.*/,\"\",t);i=t+0;" +
-                "n=$0;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);l=tolower(n);q=$0;sub(/.*mStatus=/,\"\",q);sub(/}.*/,\"\",q);u=q+0;" +
-                "if(f>-30&&f<140){if(i==0||l~/^cpu|big|mid|little/){if(!hc||f>tc){tc=f;hc=1}}" +
+                "/Current temperatures from HAL:/{s=1;buf=\"\";next}/Current cooling devices from HAL:/{s=2;buf=\"\";next}/Temperature static/{s=0;buf=\"\"}" +
+                "s==1{gsub(/\\r/,\"\");if(/Temperature\\{/){buf=$0}else if(buf!=\"\"){buf=buf $0}" +
+                "if(buf!=\"\" && buf~/}/){" +
+                "v=buf;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);f=v+0;" +
+                "t=buf;sub(/.*mType=/,\"\",t);sub(/,.*/,\"\",t);i=t+0;" +
+                "n=buf;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);gsub(/^[ \\t]+|[ \\t]+$/,\"\",n);l=tolower(n);" +
+                "q=buf;sub(/.*mStatus=/,\"\",q);sub(/}.*/,\"\",q);u=q+0;buf=\"\";" +
+                "if(f>-30&&f<140){" +
+                "if(i==0||l~/^cpu|cputop|cluster[0-9]|big|mid|little|soc-thm|ank[0-9]|prometheus/){if(!hc||f>tc){tc=f;hc=1}}" +
                 "else if(i==1||l~/gpu|g3d|kgsl/){if(!hg||f>tg){tg=f;hg=1}}" +
                 "else if(i==9||l~/tpu|npu/){if(!ht||f>tt){tt=f;ht=1}}" +
-                "else if(i==3||l~/skin/){if(!hs||f>ts){ts=f;hs=1}}" +
+                "else if(i==3||l~/skin|board-thm/){if(!hs||f>ts){ts=f;hs=1}}" +
                 "else if(l~/qi_therm|wlc|wireless/){tq=f;hq=1}" +
                 "else if(l~/usb_pwr_therm2|cp_|pca946|charge_pump/){tp=f;hp=1}" +
-                "else if(l~/usb_pwr_therm|chg|pmic|pm8|quiet_therm/){if(!hm||l~/usb_pwr_therm$/){tm=f;hm=1}}" +
+                "else if(l~/usb_pwr_therm|chg|pmic|pm8|quiet_therm|usb-thm/){if(!hm||l~/chg|usb_pwr_therm$/){tm=f;hm=1}}" +
                 "else if(l~/disp_therm|display|panel/){td=f;hd=1}}" +
-                "if(u>=1&&u>bs){bs=u;hot=n\" \"sprintf(\"%.1f\",f)\"°C\"}}" +
+                "if(u>=1&&u>bs){bs=u;hot=n\" \"sprintf(\"%.1f\",f)\"°C\"}}}" +
                 "s==2&&/mType=1,/{v=$0;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);n=$0;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);if(v+0>0)cl=cl?cl\",\"n\"=\"v:n\"=\"v}" +
                 "END{if(cl)print \"@THERM_COOL:\"cl;if(hot)print \"@THERM_HOT:\"hot;c=\"\";" +
                 "if(hc)c=c\"cpu=\"sprintf(\"%.1f\",tc)\",\";if(hg)c=c\"gpu=\"sprintf(\"%.1f\",tg)\",\";if(ht)c=c\"tpu=\"sprintf(\"%.1f\",tt)\",\";" +

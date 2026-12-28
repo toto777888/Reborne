@@ -514,17 +514,19 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         StringBuilder chipsSb = new StringBuilder();
         for (TelemetrySnapshot.ChipInfo c : s.chips) {
             String rl = c.role.toLowerCase(Locale.US);
-            String m = c.model.replace("Maxim ", "").replace("Renesas / IDT ", "IDT ").replace("NXP ", "");
+            String m = c.model.replace("Maxim ", "").replace("Renesas / IDT ", "IDT ").replace("NXP ", "")
+                    .replace("SG Micro ", "").replace("Unisoc ", "");
             if (rl.contains("usb-c") || rl.contains("tcpc")) tcpc = m;
             else if (rl.contains("direct") || rl.contains("pps")) pump = m;
             else if (rl.contains("sans-fil") || rl.contains("wlc")) wlcC = m;
-            else if (rl.contains("buck")) buck = m;
-            else if (rl.contains("fuel")) fg = m;
+            else if (rl.contains("chargeur") && rl.contains("buck")) buck = m;
+            else if (rl.contains("pmic principal") && "PMIC Buck".equals(buck)) buck = m;
+            else if (rl.contains("fuel") || rl.contains("jauge")) fg = m;
             else if (rl.contains("soc")) soc = m;
 
             String tmp = "";
             int tmpDeci = -9999;
-            if ((rl.contains("buck") || rl.contains("usb-c") || rl.contains("tcpc")) && !Float.isNaN(s.tempPmicC)) {
+            if ((rl.contains("buck") || rl.contains("usb-c") || rl.contains("tcpc") || rl.contains("pmic") || rl.contains("rapide")) && !Float.isNaN(s.tempPmicC)) {
                 tmp = Fmt.f1(s.tempPmicC) + "°C"; tmpDeci = Math.round(s.tempPmicC * 10f);
             } else if ((rl.contains("direct") || rl.contains("pps") || rl.contains("pompe")) && !Float.isNaN(s.tempPumpC)) {
                 tmp = Fmt.f1(s.tempPumpC) + "°C"; tmpDeci = Math.round(s.tempPumpC * 10f);

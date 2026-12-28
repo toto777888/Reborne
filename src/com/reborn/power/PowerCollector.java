@@ -80,7 +80,36 @@ public final class PowerCollector {
             "cps4035", "ConvenientPower CPS4035 (Qi 30W)",
             "nu1619", "NuVolta NU1619 (Qi 15W)",
             "nu1668", "NuVolta NU1668 (Qi 50W)",
-            "max20339", "Maxim MAX20339 (OVP USB-C)"
+            "max20339", "Maxim MAX20339 (OVP USB-C)",
+            "sgm4154", "SG Micro SGM4154x Charger",
+            "sgm4151", "SG Micro SGM4151x Charger",
+            "sy6970", "Silergy SY6970 Charger",
+            "sy6974", "Silergy SY6974 Charger",
+            "upm6910", "Unisemi UPM6910 Charger",
+            "upm6720", "Unisemi UPM6720 (2:1)",
+            "eta6937", "ETA6937 Charger",
+            "fan54015", "Fairchild FAN54015 Charger",
+            "bq2560", "TI BQ2560x Charger",
+            "rt9467", "Richtek RT9467 Charger",
+            "rt9471", "Richtek RT9471 Charger",
+            "rt9759", "Richtek RT9759 (2:1)",
+            "hl7005", "Halo HL7005 Charger",
+            "hl7139", "Halo HL7139 (2:1)",
+            "mp2731", "MPS MP2731 Charger",
+            "sc8989", "Southchip SC89890 Charger",
+            "s2mu106", "Samsung S2MU106 PMIC",
+            "s2mu005", "Samsung S2MU005 PMIC",
+            "sm5714", "Silicon Mitus SM5714 PMIC",
+            "fusb302", "Onsemi FUSB302 TCPC",
+            "rt1711", "Richtek RT1711H TCPC",
+            "rt1715", "Richtek RT1715 TCPC",
+            "ptn5110", "NXP PTN5110 TCPC",
+            "cw2015", "CellWise CW2015 Fuel Gauge",
+            "cw2217", "CellWise CW2217 Fuel Gauge",
+            "max172", "Maxim MAX172xx Fuel Gauge",
+            "max170", "Maxim MAX170xx Fuel Gauge",
+            "bq27", "TI BQ27xxx Fuel Gauge",
+            "gpio_afc", "Samsung AFC Fast Charge"
     };
 
     private final Context appCtx;
@@ -358,6 +387,7 @@ public final class PowerCollector {
         } else {
             // Tier 3: Try direct ASM syscalls to /sys/class/power_supply/ (works on permissive/older OEM ROMs!)
             rBatFgUohm = tryDirectAsmSysfs(snap, status);
+            parseChipTemperatures(snap, null, extraFields);
             detectThrottling(snap, null, null, extraFields, status, healthCode);
         }
 
@@ -1421,19 +1451,21 @@ public final class PowerCollector {
                     String modalias = parts[3].trim();
                     classifyChip(dedup, psyName, realPath, devName, modalias);
                 }
+            } else if (line.startsWith("@DRV:")) {
+                String[] parts = line.substring(5).split("\\|", -1);
+                if (parts.length >= 3) {
+                    classifyBoundDriver(dedup, parts[0].trim(), parts[1].trim(), parts[2].trim());
+                }
             }
         }
+
+        // Also run direct bound-driver & SystemProperties scan (covers SELinux-blocked power_supply OEMs!)
+        scanLocalBoundDrivers(dedup);
 
         // Add SoC chip entry
         String soc = buildSocModelName();
         dedup.put("soc", new TelemetrySnapshot.ChipInfo("SoC / Plateforme", soc,
-                Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.HARDWARE + ")"));
-        if (dedup.size() == 1) {
-            dedup.put("selinux_note", new TelemetrySnapshot.ChipInfo(
-                    "Capteurs Sysfs PMIC",
-                    "Protégés par SELinux OEM (ADB actif)",
-                    "BatteryStats matériel + modèle calibré actifs"));
-        }
+                Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")"));
 
         cachedChips.addAll(dedup.values());
     }
@@ -1478,27 +1510,153 @@ public final class PowerCollector {
 
     private void buildFallbackHardwareInfo() {
         cachedChips.clear();
-        cachedChips.add(new TelemetrySnapshot.ChipInfo(
+        Map<String, TelemetrySnapshot.ChipInfo> dedup = new LinkedHashMap<>();
+        scanLocalBoundDrivers(dedup);
+        dedup.put("soc", new TelemetrySnapshot.ChipInfo(
                 "SoC / Plateforme",
                 buildSocModelName(),
-                Build.MANUFACTURER + " " + Build.MODEL + " (ABI: " + Build.SUPPORTED_ABIS[0] + ")"));
-        cachedChips.add(new TelemetrySnapshot.ChipInfo(
-                "PMIC / Chargeur",
-                "Mode API Android standard",
-                "Activez Shizuku ou Root pour détecter les puces I2C"));
+                Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")"));
+        cachedChips.addAll(dedup.values());
+    }
+
+    /**
+     * Universal zero-privilege hardware discovery: inspects physically bound Linux kernel drivers
+     * in /sys/bus/i2c/drivers & /sys/bus/platform/drivers + SystemProperties (works even without ADB/Shizuku!).
+     */
+    private void scanLocalBoundDrivers(Map<String, TelemetrySnapshot.ChipInfo> out) {
+        scanLocalBus(out, "/sys/bus/i2c/drivers", "i2c");
+        scanLocalBus(out, "/sys/bus/platform/drivers", "plat");
+        String pmicId = getSysProp("ro.boot.pmic.chipid");
+        if (!pmicId.isEmpty() && !hasRole(out, "PMIC Principal") && !hasRole(out, "PMIC Chargeur (Buck)")) {
+            String pmName = pmicId.matches("\\d{4}") ? ("Unisoc SC" + pmicId + " PMIC") : ("PMIC " + pmicId);
+            out.put("pmic_prop", new TelemetrySnapshot.ChipInfo("PMIC Principal", pmName, "ro.boot.pmic.chipid = " + pmicId));
+        }
+    }
+
+    private void scanLocalBus(Map<String, TelemetrySnapshot.ChipInfo> out, String dirPath, String busTag) {
+        File[] drvs = new File(dirPath).listFiles();
+        if (drvs == null) return;
+        boolean isI2c = "i2c".equals(busTag);
+        for (File drv : drvs) {
+            String dn = drv.getName();
+            File[] children = drv.listFiles();
+            if (children == null) continue;
+            for (File ch : children) {
+                String cn = ch.getName();
+                if ("bind".equals(cn) || "unbind".equals(cn) || "uevent".equals(cn) || "module".equals(cn)) continue;
+                if (isI2c && !cn.matches("\\d+-[0-9a-fA-F]{4}")) continue;
+                classifyBoundDriver(out, busTag, dn, cn);
+                break;
+            }
+        }
+    }
+
+    private void classifyBoundDriver(Map<String, TelemetrySnapshot.ChipInfo> out,
+                                     String busTag, String drvName, String devName) {
+        String low = drvName.toLowerCase(Locale.US);
+        String bus = "i2c".equals(busTag) ? extractBusAddress(devName) : devName;
+        String pmicId = getSysProp("ro.boot.pmic.chipid");
+        String scTag = (!pmicId.isEmpty() && pmicId.matches("\\d{4}")) ? ("SC" + pmicId) : "SC27xx";
+
+        String role = null, key = null, model = null;
+        if (low.contains("sgm415") || low.contains("bq258") || low.contains("bq256") || low.contains("bq241")
+                || low.contains("bq242") || low.contains("sy697") || low.contains("upm69") || low.contains("eta69")
+                || low.contains("fan540") || low.contains("rt946") || low.contains("rt947") || low.contains("hl700")
+                || low.contains("mp273") || low.contains("sc898") || low.contains("max77759chrg")
+                || low.contains("mt6360") || low.contains("mt6375") || low.contains("s2mu") || low.contains("sm5714")) {
+            role = "PMIC Chargeur (Buck)";
+            key = "chg_" + bus;
+            model = prettifyChipName(drvName, "");
+        } else if (low.contains("pca946") || low.contains("bq259") || low.contains("sc855") || low.contains("sc856")
+                || low.contains("sc857") || low.contains("ln800") || low.contains("nu210") || low.contains("rt975")
+                || low.contains("hl713") || low.contains("upm672") || low.contains("smb139") || low.contains("s2asl")) {
+            role = "Chargeur Direct / PPS";
+            key = "cp_" + bus;
+            model = prettifyChipName(drvName, "");
+        } else if (low.contains("sc27xx-fgu")) {
+            role = "Fuel Gauge (Jauge)";
+            key = "fg_sc27";
+            model = "Unisoc " + scTag + " Fuel Gauge (FGU)";
+        } else if (low.contains("max170") || low.contains("max172") || low.contains("max173") || low.contains("bq27")
+                || low.contains("cw201") || low.contains("cw221") || low.contains("lc709") || low.contains("stc31")
+                || low.contains("sm560") || low.contains("s2mg") || low.contains("mtk-gauge")) {
+            role = "Fuel Gauge (Jauge)";
+            key = "fg_" + bus;
+            model = prettifyChipName(drvName, "fg");
+        } else if (low.contains("sc27xx-typec-pd") || low.contains("sc27xx-typec")) {
+            role = "Contrôleur USB-C / PD";
+            key = "tcpc_sc27";
+            model = "Unisoc " + scTag + " USB-C / PD";
+        } else if (low.contains("tcpc") || low.contains("fusb30") || low.contains("rt171") || low.contains("ptn51")
+                || low.contains("tusb32") || low.contains("husb31") || low.contains("wusb38")) {
+            role = "Contrôleur USB-C / PD";
+            key = "tcpc_" + bus;
+            model = prettifyChipName(drvName, "tcpc");
+        } else if (low.contains("p941") || low.contains("p922") || low.contains("p938") || low.contains("stwlc")
+                || low.contains("cps40") || low.contains("nu16") || low.contains("mt572") || low.contains("s2miw")) {
+            role = "Chargeur Sans-Fil (WLC)";
+            key = "wlc_" + bus;
+            model = prettifyChipName(drvName, "wireless");
+        } else if (low.contains("gpio_afc") || low.contains("sc2730-fast-charger")) {
+            role = "Charge Rapide (AFC)";
+            key = "fast_" + (low.contains("afc") ? "afc" : "sc27");
+            model = low.contains("afc") ? "Samsung AFC (Adaptive Fast Charge)" : ("Unisoc " + scTag + " Fast Charge");
+        } else if (low.contains("sc27xx-regulator")) {
+            role = "PMIC Principal";
+            key = "pmic_sc27";
+            model = "Unisoc " + scTag + " PMIC";
+        } else if (low.contains("cpudvfs") && low.contains("dcdc")) {
+            role = "Régulateur CPU (Buck)";
+            key = "dvfs_" + bus;
+            model = "Buck DC-DC CPU (DVFS)";
+        } else {
+            return;
+        }
+
+        // Skip duplicate role if already discovered via /sys/class/power_supply with richer info
+        if (hasRole(out, role) && !out.containsKey(key)) return;
+        String detail = bus.isEmpty() ? drvName : (drvName + " • " + bus);
+        out.put(key, new TelemetrySnapshot.ChipInfo(role, model, detail));
+    }
+
+    private static boolean hasRole(Map<String, TelemetrySnapshot.ChipInfo> map, String role) {
+        for (TelemetrySnapshot.ChipInfo c : map.values()) {
+            if (role.equals(c.role)) return true;
+        }
+        return false;
+    }
+
+    private static String getSysProp(String key) {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            String v = (String) sp.getMethod("get", String.class, String.class).invoke(null, key, "");
+            return v == null ? "" : v.trim();
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     private String buildSocModelName() {
+        String chipName = getSysProp("ro.hardware.chipname");
+        String chipId = getSysProp("ro.boot.auto.chipid");
         if (Build.VERSION.SDK_INT >= 31) {
             String m = Build.SOC_MANUFACTURER;
             String s = Build.SOC_MODEL;
             if (s != null && !s.isEmpty() && !"unknown".equalsIgnoreCase(s)) {
-                if (m != null && !m.isEmpty() && !"unknown".equalsIgnoreCase(m) && !s.toLowerCase(Locale.US).contains(m.toLowerCase(Locale.US))) {
-                    return m + " " + s;
+                String base;
+                if ("Spreadtrum".equalsIgnoreCase(m) || chipName.toLowerCase(Locale.US).startsWith("unisoc")) {
+                    base = "Unisoc Tiger " + s;
+                } else if (m != null && !m.isEmpty() && !"unknown".equalsIgnoreCase(m)
+                        && !s.toLowerCase(Locale.US).contains(m.toLowerCase(Locale.US))) {
+                    base = m + " " + s;
+                } else {
+                    base = s;
                 }
-                return s;
+                if (!chipId.isEmpty() && !base.contains(chipId)) return base + " (" + chipId + ")";
+                return base;
             }
         }
+        if (!chipName.isEmpty()) return chipName.replace('_', ' ');
         if (cachedSocString != null && !cachedSocString.trim().isEmpty()) {
             return cachedSocString.trim().replaceAll("\\s+", " ");
         }
