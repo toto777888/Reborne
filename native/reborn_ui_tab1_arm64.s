@@ -1892,6 +1892,7 @@ render_tab1:
     bl      ui_text
     add     w28, w28, #44
 
+    // Compute denominator for subsystem %: max(g_c_total, sum of displayed subsystems) so % never exceeds 100%!
     adrp    x9, g_c_vals
     add     x9, x9, :lo12:g_c_vals
     ldr     w10, [x9, #0]               // maxDeciMah (item 0)
@@ -1899,6 +1900,25 @@ render_tab1:
     mov     w11, #1
     csel    w10, w11, w10, lt
     fmov    s20, w10
+
+    mov     w12, #0                     // sumSubDeciMah
+    mov     w13, #0
+.Lt1_cs_sum:
+    cmp     w13, w24
+    bge     .Lt1_cs_sum_d
+    lsl     w14, w13, #1
+    ldr     w15, [x9, w14, uxtw #2]
+    cmp     w15, #0
+    csel    w15, wzr, w15, lt
+    add     w12, w12, w15
+    add     w13, w13, #1
+    b       .Lt1_cs_sum
+.Lt1_cs_sum_d:
+    adrp    x10, g_c_total
+    ldr     w11, [x10, :lo12:g_c_total]
+    cmp     w12, w11
+    csel    w12, w12, w11, gt
+    str     w12, [sp, #220]             // denomDeciMah for subsystem %
 
     mov     w9, #0
     fmov    s21, w9
@@ -1937,21 +1957,19 @@ render_tab1:
     fmov    s22, w13
     fmov    s23, w17
 
-    // Format right-aligned "614.0 mAh • 39%" (percentage of total drain!)
+    // Format right-aligned "614.0 mAh • 39%"
     mov     x0, sp
     sxtw    x1, w13
     mov     w2, #1
     mov     w3, #0
     bl      fmt_dec
-    adrp    x9, g_c_total
-    ldr     w10, [x9, :lo12:g_c_total]
+    ldr     w10, [sp, #220]             // denomDeciMah
     cmp     w10, #1
     blt     .Lt1_cs_nopct
     adr     x1, .Ls1_mah_dot
     bl      fmt_str
     fmov    w13, s22
-    adrp    x9, g_c_total
-    ldr     w10, [x9, :lo12:g_c_total]
+    ldr     w10, [sp, #220]
     mov     w11, #100
     mul     w12, w13, w11
     add     w12, w12, w10, lsr #1
@@ -2064,6 +2082,7 @@ render_tab1:
     add     w10, w10, #1
     ldr     w14, [x11, w10, uxtw #2]
     fmov    s22, w13
+    fmov    s23, w14                    // preserve app pct across fmt_dec/fmt_str!
 
     mov     x0, sp
     sxtw    x1, w13
@@ -2072,6 +2091,7 @@ render_tab1:
     bl      fmt_dec
     adr     x1, .Ls1_mah_dot
     bl      fmt_str
+    fmov    w14, s23
     sxtw    x1, w14
     mov     w2, #0
     bl      fmt_int
