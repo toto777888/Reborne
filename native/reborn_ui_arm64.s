@@ -6376,10 +6376,15 @@ draw_soc_stage:
     mov     w5, #1
     bl      ui_text
 
-    // Line 2: "CPU 56% • 2.00 GHz   |   GPU 45% • 384 MHz"
+    // Line 2: "CPU 12% • 961 MHz   |   GPU ~0% • 384 MHz"
     mov     x0, sp
     adr     x1, .Ls_cpu_sp
     bl      fmt_str
+    tst     x23, #0x4000000             // cpuLoadMeasured (bit 26)?
+    bne     .Lsoc_cpu_nt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lsoc_cpu_nt:
     ldr     x1, [x22, #320]             // tel[40] = cpuLoadPct
     mov     w2, #0
     bl      fmt_int
@@ -6424,6 +6429,11 @@ draw_soc_stage:
     ldr     x10, [x22, #400]
     cmp     x10, #0
     blt     .Lsoc_gpu_frq
+    tst     x23, #0x2000000             // gpuLoadEstimated (bit 25)?
+    beq     .Lsoc_gpu_nt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lsoc_gpu_nt:
     mov     x1, x10
     mov     w2, #0
     bl      fmt_int

@@ -90,6 +90,8 @@ public final class TelemetrySnapshot {
     public int cpuCurMhz;
     public int gpuCurMhz;
     public int gpuLoadPct = -1;
+    public boolean gpuLoadEstimated;
+    public boolean cpuLoadMeasured;
     public int cpuBuckEffPct = 90;
     public boolean brightnessMeasured;
 

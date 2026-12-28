@@ -419,6 +419,48 @@ public final class AdbServer {
                 String nc = readFirstLineLocked(USB_NON_COMP);
                 if (!nc.isEmpty()) sharedSb.append("@USB_non_compliant:").append(nc).append('\n');
             }
+            // Real kernel /proc/stat CPU utilization + hardware backlight + GPU devfreq (zero fork!)
+            String cpuStat = readFirstLineLocked(new File("/proc/stat"));
+            if (cpuStat.startsWith("cpu")) sharedSb.append("@CPU_STAT:").append(cpuStat).append('\n');
+            File blRoot = new File("/sys/class/backlight");
+            File[] blDirs = blRoot.listFiles();
+            if (blDirs != null) {
+                for (File bl : blDirs) {
+                    String bCur = readFirstLineLocked(new File(bl, "actual_brightness"));
+                    if (bCur.isEmpty()) bCur = readFirstLineLocked(new File(bl, "brightness"));
+                    String bMax = readFirstLineLocked(new File(bl, "max_brightness"));
+                    if (!bCur.isEmpty() && !bMax.isEmpty()) {
+                        sharedSb.append("@BL:").append(bCur).append('|').append(bMax).append('\n');
+                        break;
+                    }
+                }
+            }
+            File kgslClk = new File("/sys/class/kgsl/kgsl-3d0/clock_mhz");
+            if (kgslClk.canRead()) {
+                sharedSb.append("@GPU_M:")
+                        .append(readFirstLineLocked(kgslClk)).append('|')
+                        .append(readFirstLineLocked(new File("/sys/class/kgsl/kgsl-3d0/max_clock_mhz"))).append('|')
+                        .append(readFirstLineLocked(new File("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage"))).append('\n');
+            } else {
+                File dfRoot = new File("/sys/class/devfreq");
+                File[] dfDirs = dfRoot.listFiles();
+                if (dfDirs != null) {
+                    for (File g : dfDirs) {
+                        String gn = g.getName().toLowerCase(java.util.Locale.US);
+                        if (!gn.contains("gpu") && !gn.contains("g3d") && !gn.contains("mali")) continue;
+                        File cf = new File(g, "cur_freq");
+                        if (!cf.canRead()) continue;
+                        String u = readFirstLineLocked(new File(g, "device/utilization"));
+                        if (u.isEmpty()) u = readFirstLineLocked(new File(g, "gpu_busy_percentage"));
+                        sharedSb.append("@GPU_H:")
+                                .append(readFirstLineLocked(cf)).append('|')
+                                .append(readFirstLineLocked(new File(g, "max_freq"))).append('|')
+                                .append(u).append('|')
+                                .append(readFirstLineLocked(new File(g, "min_freq"))).append('\n');
+                        break;
+                    }
+                }
+            }
             // Refresh official ThermalHAL cooling devices & hot sensors asynchronously every 4s (0ms live latency!)
             if (!thermalPollInFlight && now - lastThermalPollMs >= 4_000L) {
                 thermalPollInFlight = true;

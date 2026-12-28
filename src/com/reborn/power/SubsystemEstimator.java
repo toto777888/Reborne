@@ -25,7 +25,7 @@ public final class SubsystemEstimator {
     public static final class Breakdown {
         public long screenMw, cpuMw, modemMw, wifiMw, btMw, nfcMw, gpsSensorsMw, otherMw, totalMw;
         public int cpuLoadPct, screenBrightnessPct, cpuCurMhz;
-        public boolean screenOn, wifiActive, cellularActive, btOn, nfcOn, gpsOn, calibrated, brightnessMeasured;
+        public boolean screenOn, wifiActive, cellularActive, btOn, nfcOn, gpsOn, calibrated, brightnessMeasured, cpuLoadMeasured;
     }
 
     private final Context appCtx;
@@ -37,7 +37,11 @@ public final class SubsystemEstimator {
     private final NfcAdapter nfc;
 
     private final int cpuCount;
+    private final long[] cpuMinFreqKhz;
     private final long[] cpuMaxFreqKhz;
+    private long prevCpuTotal = 0L;
+    private long prevCpuIdle = 0L;
+    private int lastRealCpuPct = -1;
     private final int[] asmIn = new int[18];
     private final int[] asmOut = new int[11];
 
@@ -67,8 +71,14 @@ public final class SubsystemEstimator {
 
         int cores = Math.max(1, Math.min(16, Runtime.getRuntime().availableProcessors()));
         this.cpuCount = cores;
+        this.cpuMinFreqKhz = new long[cores];
         this.cpuMaxFreqKhz = new long[cores];
         for (int i = 0; i < cores; i++) {
+            long minF = NativeCore.readSysfsLong("/sys/devices/system/cpu/cpu" + i + "/cpufreq/cpuinfo_min_freq");
+            if (minF <= 0L || minF >= 10_000_000L) {
+                minF = NativeCore.readSysfsLong("/sys/devices/system/cpu/cpu" + i + "/cpufreq/scaling_min_freq");
+            }
+            cpuMinFreqKhz[i] = (minF > 50_000L && minF < 10_000_000L) ? minF : 300_000L;
             long maxF = NativeCore.readSysfsLong("/sys/devices/system/cpu/cpu" + i + "/cpufreq/cpuinfo_max_freq");
             cpuMaxFreqKhz[i] = (maxF > 100_000L && maxF < 10_000_000L) ? maxF : 2_400_000L;
         }
@@ -128,11 +138,16 @@ public final class SubsystemEstimator {
         return ppBatteryCapacityMah >= 500.0 ? Math.round(ppBatteryCapacityMah * 1000.0) : 0L;
     }
 
-    public Breakdown estimate(long vBatUv, long measuredTotalMw, boolean isUnpluggedDischarging) {
-        return estimate(vBatUv, measuredTotalMw, isUnpluggedDischarging, -1);
+    public void primeCpuStat(String cpuStatLine) {
+        parseCpuStatDelta(cpuStatLine);
     }
 
-    public Breakdown estimate(long vBatUv, long measuredTotalMw, boolean isUnpluggedDischarging, int hwBrightnessPct) {
+    public Breakdown estimate(long vBatUv, long measuredTotalMw, boolean isUnpluggedDischarging) {
+        return estimate(vBatUv, measuredTotalMw, isUnpluggedDischarging, -1, null);
+    }
+
+    public Breakdown estimate(long vBatUv, long measuredTotalMw, boolean isUnpluggedDischarging,
+                              int hwBrightnessPct, String cpuStatLine) {
         Breakdown b = new Breakdown();
         int vBatMv = vBatUv > 2_500_000L ? (int) (vBatUv / 1000L) : 3900;
 
@@ -161,9 +176,22 @@ public final class SubsystemEstimator {
             rawBr = 0;
         }
 
-        int asmLoad = NativeCore.readCpuLoadPct(cpuCount, cpuMaxFreqKhz);
-        b.cpuLoadPct = asmLoad >= 0 ? asmLoad : 25;
-        b.cpuCurMhz = readCpuPeakMhz();
+        String statLine = (cpuStatLine != null && !cpuStatLine.isEmpty()) ? cpuStatLine : readDirectProcStat();
+        int realCpu = parseCpuStatDelta(statLine);
+        if (realCpu >= 0) {
+            b.cpuLoadPct = realCpu;
+            b.cpuLoadMeasured = true;
+        } else {
+            int freqLoad = readNormalizedFreqLoadPct();
+            if (freqLoad >= 0) {
+                b.cpuLoadPct = freqLoad;
+            } else {
+                int asmLoad = NativeCore.readCpuLoadPct(cpuCount, cpuMaxFreqKhz);
+                b.cpuLoadPct = asmLoad >= 0 ? asmLoad : 20;
+            }
+            b.cpuLoadMeasured = false;
+        }
+        b.cpuCurMhz = readCpuAvgMhz();
 
         boolean wifiOn = false, cellNet = false, wifiNet = false, audioActive = false;
         try { wifiOn = wm != null && wm.isWifiEnabled(); } catch (Throwable ignored) {}
@@ -264,13 +292,75 @@ public final class SubsystemEstimator {
         return b;
     }
 
-    private int readCpuPeakMhz() {
-        long peakKhz = 0L;
+    private int parseCpuStatDelta(String line) {
+        if (line == null || !line.startsWith("cpu")) return -1;
+        String[] parts = line.trim().split("\\s+");
+        if (parts.length < 5) return -1;
+        long total = 0L;
+        long idle = 0L;
+        for (int i = 1; i < parts.length && i <= 8; i++) {
+            long v;
+            try { v = Long.parseLong(parts[i]); } catch (Throwable t) { continue; }
+            total += v;
+            if (i == 4 || i == 5) idle += v; // idle + iowait
+        }
+        if (total <= 0L) return -1;
+        long pt = prevCpuTotal;
+        long pi = prevCpuIdle;
+        prevCpuTotal = total;
+        prevCpuIdle = idle;
+        if (pt <= 0L || total <= pt) return lastRealCpuPct;
+        long dTotal = total - pt;
+        long dIdle = Math.max(0L, idle - pi);
+        long dBusy = Math.max(0L, dTotal - dIdle);
+        int pct = (int) Math.max(0L, Math.min(100L, (dBusy * 100L + dTotal / 2L) / dTotal));
+        lastRealCpuPct = pct;
+        return pct;
+    }
+
+    private static String readDirectProcStat() {
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader("/proc/stat"), 256)) {
+            return br.readLine();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private int readNormalizedFreqLoadPct() {
+        long sumPct = 0L;
+        int valid = 0;
+        for (int i = 0; i < cpuCount; i++) {
+            long cur = NativeCore.readSysfsLong("/sys/devices/system/cpu/cpu" + i + "/cpufreq/scaling_cur_freq");
+            if (cur <= 0L || cur >= 10_000_000L) continue;
+            long minF = cpuMinFreqKhz[i];
+            long maxF = cpuMaxFreqKhz[i];
+            long pct;
+            if (maxF > minF + 50_000L) {
+                pct = Math.max(0L, Math.min(100L, ((cur - minF) * 100L) / (maxF - minF)));
+            } else if (maxF > 0L) {
+                pct = Math.max(0L, Math.min(100L, (cur * 100L) / maxF));
+            } else {
+                continue;
+            }
+            sumPct += pct;
+            valid++;
+        }
+        return valid > 0 ? (int) (sumPct / valid) : -1;
+    }
+
+    private int readCpuAvgMhz() {
+        long sumKhz = 0L;
+        int valid = 0;
         for (int i = 0; i < cpuCount; i++) {
             long f = NativeCore.readSysfsLong("/sys/devices/system/cpu/cpu" + i + "/cpufreq/scaling_cur_freq");
-            if (f > peakKhz && f < 10_000_000L) peakKhz = f;
+            if (f > 0L && f < 10_000_000L) {
+                sumKhz += f;
+                valid++;
+            }
         }
-        return peakKhz > 0L ? (int) ((peakKhz + 500L) / 1000L) : 0;
+        if (valid <= 0) return 0;
+        long avgKhz = sumKhz / valid;
+        return (int) ((avgKhz + 500L) / 1000L);
     }
 
     private int readDirectBacklightPct() {

@@ -43,6 +43,7 @@ public final class PowerCollector {
             "for cf in /sys/class/power_supply/battery/cycle_count /sys/class/power_supply/battery/batt_cycle /sys/class/power_supply/battery/fg_cycle /sys/class/power_supply/bms/cycle_count /sys/class/power_supply/maxfg/cycle_count;do [ -r \"$cf\" ]&&CV=$(head -n1 \"$cf\" 2>/dev/null)&&[ \"$CV\" -gt 0 ] 2>/dev/null&&echo \"@BAT_CYCLE:$CV\"&&break;done;" +
             "[ -r /efs/FactoryApp/batt_discharge_level ]&&DL=$(head -n1 /efs/FactoryApp/batt_discharge_level 2>/dev/null)&&[ \"$DL\" -gt 0 ] 2>/dev/null&&echo \"@BAT_DISCH_LVL:$DL\";" +
             "for af in /sys/class/power_supply/battery/fg_asoc /efs/FactoryApp/asoc;do [ -r \"$af\" ]&&AV=$(head -n1 \"$af\" 2>/dev/null)&&[ \"$AV\" -gt 0 ] 2>/dev/null&&echo \"@BAT_ASOC:$AV\"&&break;done;" +
+            "[ -r /proc/stat ]&&echo \"@CPU_STAT:$(head -n1 /proc/stat 2>/dev/null)\";" +
             "echo " + MARKER + ";" +
             "elif [ \"$c\" = R ];then " +
             "for d in /sys/class/power_supply/*;do [ -r \"$d/uevent\" ]||continue;echo \"@PSY:${d##*/}\";cat \"$d/uevent\" 2>/dev/null;" +
@@ -50,9 +51,10 @@ public final class PowerCollector {
             "for f in resistance resistance_avg charge_details charging_speed charge_stage charge_limit constant_charge_current constant_charge_voltage;do [ -r /sys/class/power_supply/battery/$f ]&&echo \"@BAT_$f:$(head -n1 /sys/class/power_supply/battery/$f 2>/dev/null)\";done;" +
             "for f in real_type pd_active quick_charge_type;do [ -r /sys/class/power_supply/usb/$f ]&&echo \"@USB_$f:$(head -n1 /sys/class/power_supply/usb/$f 2>/dev/null)\";done;" +
             "[ -r /sys/class/power_supply/usb/device/non_compliant_reasons ]&&echo \"@USB_non_compliant:$(head -n1 /sys/class/power_supply/usb/device/non_compliant_reasons 2>/dev/null)\";" +
+            "[ -r /proc/stat ]&&echo \"@CPU_STAT:$(head -n1 /proc/stat 2>/dev/null)\";" +
             "for bl in /sys/class/backlight/*;do [ -d \"$bl\" ]||continue;b=$(head -n1 \"$bl/actual_brightness\" 2>/dev/null);[ -z \"$b\" ]&&b=$(head -n1 \"$bl/brightness\" 2>/dev/null);m=$(head -n1 \"$bl/max_brightness\" 2>/dev/null);[ -n \"$b\" ]&&[ -n \"$m\" ]&&[ \"$m\" -gt 0 ] 2>/dev/null&&echo \"@BL:$b|$m\"&&break;done;" +
             "if [ -r /sys/class/kgsl/kgsl-3d0/clock_mhz ];then echo \"@GPU_M:$(head -n1 /sys/class/kgsl/kgsl-3d0/clock_mhz 2>/dev/null)|$(head -n1 /sys/class/kgsl/kgsl-3d0/max_clock_mhz 2>/dev/null)|$(head -n1 /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null)\";" +
-            "else for g in /sys/class/devfreq/*gpu* /sys/class/devfreq/*g3d* /sys/class/devfreq/*mali*;do [ -r \"$g/cur_freq\" ]||continue;u=$(head -n1 \"$g/device/utilization\" 2>/dev/null);[ -z \"$u\" ]&&u=$(head -n1 \"$g/gpu_busy_percentage\" 2>/dev/null);echo \"@GPU_H:$(head -n1 \"$g/cur_freq\" 2>/dev/null)|$(head -n1 \"$g/max_freq\" 2>/dev/null)|$u\";break;done;fi;" +
+            "else for g in /sys/class/devfreq/*gpu* /sys/class/devfreq/*g3d* /sys/class/devfreq/*mali*;do [ -r \"$g/cur_freq\" ]||continue;u=$(head -n1 \"$g/device/utilization\" 2>/dev/null);[ -z \"$u\" ]&&u=$(head -n1 \"$g/gpu_busy_percentage\" 2>/dev/null);echo \"@GPU_H:$(head -n1 \"$g/cur_freq\" 2>/dev/null)|$(head -n1 \"$g/max_freq\" 2>/dev/null)|$u|$(head -n1 \"$g/min_freq\" 2>/dev/null)\";break;done;fi;" +
             "echo " + MARKER + ";" +
             "elif [ \"$c\" = T ];then " +
             "dumpsys thermalservice 2>/dev/null|awk '/Current temperatures from HAL:/{s=1;buf=\"\";next}/Current cooling devices from HAL:/{s=2;buf=\"\";next}/Temperature static/{s=0;buf=\"\"}s==1{gsub(/\\r/,\"\");if(/Temperature\\{/){buf=$0}else if(buf!=\"\"){buf=buf $0}if(buf!=\"\"&&buf~/}/){v=buf;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);f=v+0;t=buf;sub(/.*mType=/,\"\",t);sub(/,.*/,\"\",t);i=t+0;n=buf;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);gsub(/^[ \\t]+|[ \\t]+$/,\"\",n);l=tolower(n);q=buf;sub(/.*mStatus=/,\"\",q);sub(/}.*/,\"\",q);u=q+0;buf=\"\";if(f>-30&&f<140){if(i==0||l~/^cpu|cputop|cluster[0-9]|big|mid|little|soc-thm|ank[0-9]|prometheus/){if(!hc||f>tc){tc=f;hc=1}}else if(i==1||l~/gpu|g3d|kgsl/){if(!hg||f>tg){tg=f;hg=1}}else if(i==9||l~/tpu|npu/){if(!ht||f>tt){tt=f;ht=1}}else if(i==3||l~/skin|board-thm/){if(!hs||f>ts){ts=f;hs=1}}else if(l~/qi_therm|wlc|wireless/){tq=f;hq=1}else if(l~/usb_pwr_therm2|cp_|pca946|charge_pump/){tp=f;hp=1}else if(l~/usb_pwr_therm|chg|pmic|pm8|quiet_therm|usb-thm/){if(!hm||l~/chg|usb_pwr_therm$/){tm=f;hm=1}}else if(l~/disp_therm|display|panel/){td=f;hd=1}}if(u>=1&&u>bs){bs=u;hot=n\" \"sprintf(\"%.1f\",f)\"°C\"}}}s==2&&/mType=1,/{v=$0;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);n=$0;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);if(v+0>0)cl=cl?cl\",\"n\"=\"v:n\"=\"v}END{if(cl)print \"@THERM_COOL:\"cl;if(hot)print \"@THERM_HOT:\"hot;c=\"\";if(hc)c=c\"cpu=\"sprintf(\"%.1f\",tc)\",\";if(hg)c=c\"gpu=\"sprintf(\"%.1f\",tg)\",\";if(ht)c=c\"tpu=\"sprintf(\"%.1f\",tt)\",\";if(hm)c=c\"pmic=\"sprintf(\"%.1f\",tm)\",\";if(hp)c=c\"pump=\"sprintf(\"%.1f\",tp)\",\";if(hq)c=c\"qi=\"sprintf(\"%.1f\",tq)\",\";if(hs)c=c\"skin=\"sprintf(\"%.1f\",ts)\",\";if(hd)c=c\"disp=\"sprintf(\"%.1f\",td)\",\";if(c)print \"@THERM_CHIPS:\"c}';" +
@@ -570,11 +572,13 @@ public final class PowerCollector {
         // Only trust ASM's snap.pSysMw directly for scaling when unplugged or when a verified buck-output sensor exists.
         boolean isUnpluggedDischarging = !snap.plugged && snap.pBatOutMw > 0;
         long knownSysMw = (!snap.plugged || snap.hasBuckOutput) ? snap.pSysMw : 0L;
-        snap.subsystems = subsystemEstimator.estimate(snap.vBatUv, knownSysMw, isUnpluggedDischarging, hwBlPct);
+        String cpuStat = extraFields != null ? extraFields.get("CPU_STAT") : null;
+        snap.subsystems = subsystemEstimator.estimate(snap.vBatUv, knownSysMw, isUnpluggedDischarging, hwBlPct, cpuStat);
         long modelSysMw = snap.subsystems != null ? snap.subsystems.totalMw : 0L;
         if (snap.subsystems != null) {
             snap.cpuCurMhz = snap.subsystems.cpuCurMhz;
             snap.brightnessMeasured = snap.subsystems.brightnessMeasured;
+            snap.cpuLoadMeasured = snap.subsystems.cpuLoadMeasured;
             int cl = snap.subsystems.cpuLoadPct;
             // Synchronous DVFS CPU Buck DC-DC efficiency curve (~84% at light PFM load, ~91% mid-load peak, ~88% heavy I²R load)
             snap.cpuBuckEffPct = (cl < 15) ? 85 : (cl < 35 ? 89 : (cl <= 75 ? 91 : 88));
@@ -632,10 +636,11 @@ public final class PowerCollector {
                 }
             }
             if (snap.pSysMw > 0) {
-                snap.subsystems = subsystemEstimator.estimate(snap.vBatUv, snap.pSysMw, false, hwBlPct);
+                snap.subsystems = subsystemEstimator.estimate(snap.vBatUv, snap.pSysMw, false, hwBlPct, cpuStat);
                 if (snap.subsystems != null) {
                     snap.cpuCurMhz = snap.subsystems.cpuCurMhz;
                     snap.brightnessMeasured = snap.subsystems.brightnessMeasured;
+                    snap.cpuLoadMeasured = snap.subsystems.cpuLoadMeasured;
                 }
             }
         }
@@ -763,7 +768,7 @@ public final class PowerCollector {
                 current = new HashMap<>();
                 result.put(name, current);
             } else if (line.startsWith("@BAT_") || line.startsWith("@USB_") || line.startsWith("@THERM_")
-                    || line.startsWith("@BL") || line.startsWith("@GPU")) {
+                    || line.startsWith("@BL") || line.startsWith("@GPU") || line.startsWith("@CPU_")) {
                 int idx = line.indexOf(':');
                 if (idx > 0) extra.put(line.substring(1, idx), line.substring(idx + 1).trim());
             } else if (current != null) {
@@ -1644,6 +1649,8 @@ public final class PowerCollector {
             } else if (line.startsWith("@BAT_ASOC:")) {
                 int asoc = (int) parseLong(line.substring(10).trim(), -1);
                 if (asoc >= 1 && asoc <= 100) cachedAsocPct = asoc;
+            } else if (line.startsWith("@CPU_STAT:")) {
+                subsystemEstimator.primeCpuStat(line.substring(10).trim());
             } else if (line.startsWith("@PD_REV:")) {
                 String rev = line.substring(8).trim();
                 if (!rev.isEmpty()) cachedPdRevision = rev;
@@ -1952,8 +1959,10 @@ public final class PowerCollector {
             int maxMhz = p.length >= 2 ? (int) parseLong(p[1], 0) : 0;
             if (p.length >= 3 && !p[2].trim().isEmpty()) {
                 snap.gpuLoadPct = (int) parseLong(p[2].replace("%", "").trim(), -1);
+                snap.gpuLoadEstimated = false;
             } else if (snap.gpuCurMhz > 0 && maxMhz > 0) {
                 snap.gpuLoadPct = Math.max(0, Math.min(100, (snap.gpuCurMhz * 100) / maxMhz));
+                snap.gpuLoadEstimated = true;
             }
             return;
         }
@@ -1962,13 +1971,19 @@ public final class PowerCollector {
             String[] p = gh.split("\\|", -1);
             long curHz = p.length >= 1 ? parseLong(p[0], 0) : 0;
             long maxHz = p.length >= 2 ? parseLong(p[1], 0) : 0;
+            long minHz = p.length >= 4 ? parseLong(p[3], 0) : 0;
             if (curHz > 0) {
                 snap.gpuCurMhz = (int) (curHz > 10_000_000L ? (curHz / 1_000_000L) : (curHz > 10_000L ? (curHz / 1000L) : curHz));
             }
             if (p.length >= 3 && !p[2].trim().isEmpty()) {
                 snap.gpuLoadPct = (int) parseLong(p[2].replace("%", "").trim(), -1);
+                snap.gpuLoadEstimated = false;
+            } else if (curHz > 0 && maxHz > minHz && minHz > 0) {
+                snap.gpuLoadPct = (int) Math.max(0L, Math.min(100L, ((curHz - minHz) * 100L) / (maxHz - minHz)));
+                snap.gpuLoadEstimated = true;
             } else if (curHz > 0 && maxHz > 0) {
                 snap.gpuLoadPct = (int) Math.max(0L, Math.min(100L, (curHz * 100L) / maxHz));
+                snap.gpuLoadEstimated = true;
             }
         }
     }

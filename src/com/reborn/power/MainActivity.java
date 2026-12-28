@@ -526,6 +526,8 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         telBuf[50] = s.gpuLoadPct;
         telBuf[51] = s.cpuBuckEffPct;
         if (s.brightnessMeasured) telBuf[0] |= 16777216L;
+        if (s.gpuLoadEstimated) telBuf[0] |= 33554432L;
+        if (s.cpuLoadMeasured) telBuf[0] |= 67108864L;
 
         String tcpc = "USB-C", chgBuck = "", mainPmic = "", cpuBuck = "", dispBoost = "", pump = "Aucune", fg = "Fuel Gauge", soc = "SoC", wlcC = "Bobine Qi", fastIc = "";
         boolean hasPump = false, hasWlc = false;
