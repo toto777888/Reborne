@@ -87,6 +87,11 @@ public final class TelemetrySnapshot {
 
     // Live Subsystem Power Breakdown (Écran, CPU, Modem, Wi-Fi, BT, NFC, GPS, Autres)
     public SubsystemEstimator.Breakdown subsystems;
+    public int cpuCurMhz;
+    public int gpuCurMhz;
+    public int gpuLoadPct = -1;
+    public int cpuBuckEffPct = 90;
+    public boolean brightnessMeasured;
 
     // Hardware Chips & Live Per-Chip Thermal Sensors (°C, NaN if unavailable)
     public float tempCpuC = Float.NaN;

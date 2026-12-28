@@ -45,7 +45,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private PowerCollector collector;
     private ConsumptionAnalyzer consoAnalyzer;
 
-    private final long[] telBuf = new long[48];
+    private final long[] telBuf = new long[52];
     private final StringBuilder strBuilder = new StringBuilder(1024);
 
     private volatile boolean active, surfaceReady, pendingElevReset, hasFlow;
@@ -521,6 +521,11 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         telBuf[45] = Float.isNaN(s.tempPumpC) ? -9999 : Math.round(s.tempPumpC * 10f);
         telBuf[46] = Float.isNaN(s.tempQiC) ? -9999 : Math.round(s.tempQiC * 10f);
         telBuf[47] = Float.isNaN(s.tempSkinC) ? -9999 : Math.round(s.tempSkinC * 10f);
+        telBuf[48] = s.cpuCurMhz;
+        telBuf[49] = s.gpuCurMhz;
+        telBuf[50] = s.gpuLoadPct;
+        telBuf[51] = s.cpuBuckEffPct;
+        if (s.brightnessMeasured) telBuf[0] |= 16777216L;
 
         String tcpc = "USB-C", chgBuck = "", mainPmic = "", cpuBuck = "", dispBoost = "", pump = "Aucune", fg = "Fuel Gauge", soc = "SoC", wlcC = "Bobine Qi", fastIc = "";
         boolean hasPump = false, hasWlc = false;

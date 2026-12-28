@@ -810,7 +810,7 @@ Java_com_reborn_power_NativeCore_nativeUiUpdateTelemetry:
     mov     x0, x19
     mov     x1, x20
     mov     w2, #0
-    mov     w3, #48
+    mov     w3, #52
     blr     x9
 
     adrp    x9, g_has_tel
@@ -1692,18 +1692,19 @@ render_tab0:
     tst     w24, #2                     // flowDetailed?
     beq     .Lt0_c1_h_cmp
     // Downstream converters extra height (+188px if HAS_CPU_BUCK (bit21) or HAS_DISP_BOOST (bit22))
-    mov     w10, #0
+    // PLUS dedicated SoC CPU/GPU final stage (+184px ALWAYS in Detailed Schematic!)
+    mov     w10, #184                   // socExtra = 184
     tst     x23, #0x600000
-    mov     w11, #188
-    csel    w10, w11, w10, ne           // convExtra
-    // Unplugged & !flowFullHw -> compact 2-tier active battery schematic
+    beq     .Lt0_c1_h_nc
+    add     w10, w10, #188              // +188 for Buck CPU / Boost Display row
+.Lt0_c1_h_nc:
+    // Unplugged & !flowFullHw -> compact 2-tier active battery schematic + SoC
     tst     x23, #1                     // plugged?
     bne     .Lt0_c1_h_pl
     tst     w24, #512                   // flowFullHw?
     beq     .Lt0_c1_h_unpl
 .Lt0_c1_h_pl:
     // Dual-column charger row if (plugged && directPps) OR (flowFullHw && (HAS_PUMP || HAS_FAST_IC))
-    mov     w11, #0
     mov     x12, #2049
     and     x13, x23, x12
     cmp     x13, x12
@@ -2020,11 +2021,16 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Loss below % inside ring ("-0.09 W")
+    // Loss below % inside ring ("~-0.34 W" if estimated, "-0.34 W" if measured)
     ldr     x9, [x22, #152]             // pLossMw
     cmp     x9, #0
     ble     .Lt0_in_box
     mov     x0, sp
+    tst     x23, #512                   // isEffPmicEstimated?
+    beq     .Lt0_rloss_nt
+    mov     w10, #'~'
+    strb    w10, [x0], #1
+.Lt0_rloss_nt:
     mov     w10, #'-'
     strb    w10, [x0], #1
     mov     x1, x9
@@ -2506,7 +2512,7 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Line 2: "4.63V • 959 mA • ~4.45 W" (or "Débranché" when unplugged in Full-HW mode)
+    // Line 2: "4.63V • ~959 mA • ~4.45 W" (prefix ~ on EVERY estimated field!)
     mov     x0, sp
     tst     x23, #1
     beq     .Lt0_d_src2_unpl
@@ -2523,6 +2529,14 @@ render_tab0:
     bl      fmt_dec
     adr     x1, .Ls_v_dot
     bl      fmt_str
+    tst     x23, #8                     // hasLiveInputCurrent?
+    beq     .Lt0_d_src2_it
+    tst     x23, #16                    // pInEstimated?
+    beq     .Lt0_d_src2_int
+.Lt0_d_src2_it:
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_d_src2_int:
     ldr     x1, [x22, #16]
     mov     w2, #0
     bl      fmt_curr
@@ -2659,7 +2673,10 @@ render_tab0:
     ldr     x9, [x22, #152]
     cmp     x9, #0
     blt     .Lt0_sbk_dr
+    tst     x23, #512
     adr     x1, .Ls_dot_neg
+    adr     x10, .Ls_dot_tneg
+    csel    x1, x10, x1, ne
     bl      fmt_str
     ldr     x1, [x22, #152]
     mov     w2, #0
@@ -3020,7 +3037,10 @@ render_tab0:
     ldr     x9, [x22, #152]
     cmp     x9, #0
     blt     .Lt0_bk_m_dr
+    tst     x23, #512
     adr     x1, .Ls_dot_neg
+    adr     x10, .Ls_dot_tneg
+    csel    x1, x10, x1, ne
     bl      fmt_str
     ldr     x1, [x22, #152]
     mov     w2, #0
@@ -3375,7 +3395,8 @@ render_tab0:
     str     w9, [sp, #228]              // botY = y + 612
 
     // ========================================================================
-    // SHARED BOTTOM ROW (at botY = [sp+228]): RAIL V_SYS & FUEL GAUGE
+    // SHARED BOTTOM ROW (at botY = [sp+228]): PMIC PRINCIPAL (V_SYS) & FUEL GAUGE
+    // (SoC CPU/GPU sits AFTER Buck CPU, never before!)
     // ========================================================================
 .Lt0_det_bot_row:
     ldr     w28, [sp, #228]             // botY
@@ -3387,22 +3408,14 @@ render_tab0:
     ldr     w5, =C_AMB
     bl      ui_tint_box
 
-    mov     w0, #17                     // pmicSys
+    mov     w0, #17                     // pmicSys (e.g. "SC2730 PMIC")
     bl      get_str
     ldrb    w10, [x0]
-    cbz     w10, .Lt0_vs_def_t
-    mov     x0, sp
-    adr     x1, .Ls_rail_vsys_dot
-    bl      fmt_str
-    mov     w0, #17
-    bl      get_str
-    mov     x1, x0
-    mov     x0, sp
-    bl      .Ls_append_end
-    mov     x2, sp
-    b       .Lt0_vs_t_dr
-.Lt0_vs_def_t:
+    cbnz    w10, .Lt0_vs_pmic_t
     adr     x2, .Ls_rail_vsys
+    b       .Lt0_vs_t_dr
+.Lt0_vs_pmic_t:
+    adr     x2, .Ls_pmic_vsys_hdr
 .Lt0_vs_t_dr:
     mov     w0, #296
     add     w1, w28, #16
@@ -3411,23 +3424,30 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    mov     w0, #11
+    // Line 2: Real PMIC chip name + PMIC temp ("SC2730 PMIC • 31.1°C") — NOT SoC!
+    mov     w0, #17
     bl      get_str
+    ldrb    w10, [x0]
+    cbnz    w10, .Lt0_vs_sub_pm
+    adr     x1, .Ls_dist_vsys
+    mov     x0, sp
+    bl      fmt_str
+    b       .Lt0_vs_sub_tmp
+.Lt0_vs_sub_pm:
     mov     x1, x0
     mov     x0, sp
     bl      fmt_str
-    ldr     x9, [x22, #336]
+.Lt0_vs_sub_tmp:
+    ldr     x9, [x22, #352]             // tempPmicC*10
     mov     x10, #-9000
     cmp     x9, x10
     ble     .Lt0_soc_dr
     adr     x1, .Ls_dot_sp
     bl      fmt_str
-    ldr     x9, [x22, #336]
-    add     x9, x9, #5
-    mov     x10, #10
-    sdiv    x1, x9, x10
-    mov     w2, #0
-    bl      fmt_int
+    ldr     x1, [x22, #352]
+    mov     w2, #1
+    mov     w3, #0
+    bl      fmt_dec
     adr     x1, .Ls_degc
     bl      fmt_str
 .Lt0_soc_dr:
@@ -3456,6 +3476,7 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
+    // V_SYS voltage + current with honest ~ on BOTH when estimated!
     mov     x0, sp
     tst     x23, #1024
     bne     .Lt0_d_vs_m
@@ -3470,6 +3491,11 @@ render_tab0:
     bl      fmt_dec
     adr     x1, .Ls_v_dot
     bl      fmt_str
+    tst     x23, #32                    // pSysEstimated -> iSys is estimated too!
+    beq     .Lt0_d_is_nt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_d_is_nt:
     ldr     x9, [x22, #128]
     ldr     x10, =1000000
     mul     x9, x9, x10
@@ -3600,13 +3626,12 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // ---- DOWNSTREAM CONVERTERS ROW (BUCK CPU DVFS + BOOST ÉCRAN/LED) ----
-    // Fed directly from RAIL V_SYS bottom (srcX=296, srcY=botY+178) whenever detected!
+    // ---- DOWNSTREAM CONVERTERS ROW (BUCK CPU DVFS [η] + BOOST ÉCRAN/LED) -> SoC CPU/GPU ----
+    // Fed directly from PMIC PRINCIPAL (V_SYS) bottom (296, botY+178)
     tst     x23, #0x600000              // HAS_CPU_BUCK (bit21) || HAS_DISP_BOOST (bit22)?
-    beq     .Lt0_det_rt_line
+    beq     .Lt0_det_soc_direct
 
     add     w27, w28, #224              // convY = botY + 178 + 46
-    // Stem from RAIL V_SYS bottom (296, botY+178) -> (296, botY+200)
     mov     w0, #296
     add     w1, w28, #178
     mov     w2, #296
@@ -3621,7 +3646,6 @@ render_tab0:
     beq     .Lt0_conv_cpu_only
 
     // BOTH CPU Buck (Left x=76, w=440) AND Display Boost (Right x=564, w=440)!
-    // Left feed: (296, botY+200) -> (296, convY)
     mov     w0, #296
     add     w1, w28, #200
     mov     w2, #296
@@ -3630,8 +3654,7 @@ render_tab0:
     mov     w5, #1
     bl      ui_flow_wire
 
-    // Right L-bus: (296, botY+200) -> (784, botY+200) -> (784, convY)
-    ldr     x9, [x22, #256]             // tel[32] = screenMw
+    ldr     x9, [x22, #256]             // screenMw
     mov     w0, #296
     add     w1, w28, #200
     add     w2, w28, #200
@@ -3648,14 +3671,13 @@ render_tab0:
 .Lt0_cb_d_go:
     bl      ui_flow_bus
 
-    // Junction dot at (296, botY+200)
     mov     w0, #296
     add     w1, w28, #200
     mov     w2, #5
     ldr     w3, =C_AMB
     bl      ui_circle
 
-    // Left Box: BUCK CPU (DVFS) (x=76, convY, w=440, h=142)
+    // Left Box: BUCK CPU (DVFS) with modeled efficiency η ~90%!
     mov     w0, #76
     mov     w1, w27
     mov     w2, #440
@@ -3670,7 +3692,7 @@ render_tab0:
     mov     w4, #5
     mov     w5, #1
     bl      ui_text
-    mov     w0, #18                     // cpuBuck model
+    mov     w0, #18
     bl      get_str
     mov     x2, x0
     mov     w0, #296
@@ -3679,14 +3701,16 @@ render_tab0:
     mov     w4, #4
     mov     w5, #1
     bl      ui_text
-    // Live CPU power + load: "849 mW • 56%"
+    // "~867 mW • η ~90%"
     mov     x0, sp
-    ldr     x1, [x22, #264]             // tel[33] = cpuMw
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+    ldr     x1, [x22, #264]             // cpuMw
     mov     w2, #0
     bl      fmt_int
-    adr     x1, .Ls_sp_mw_dot
+    adr     x1, .Ls_mw_eta_t
     bl      fmt_str
-    ldr     x1, [x22, #320]             // tel[40] = cpuLoadPct
+    ldr     x1, [x22, #408]             // tel[51] = cpuBuckEffPct
     mov     w2, #0
     bl      fmt_int
     mov     w9, #'%'
@@ -3700,8 +3724,8 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Right Box: BOOST ÉCRAN / LED (x=564, convY, w=440, h=142)
-    ldr     x9, [x22, #256]             // screenMw
+    // Right Box: BOOST ÉCRAN / LED with real hardware backlight brightness!
+    ldr     x9, [x22, #256]
     cmp     x9, #10
     ldr     w5, =C_CYAN
     ldr     w10, =C_DIM
@@ -3720,7 +3744,7 @@ render_tab0:
     mov     w4, #5
     mov     w5, #1
     bl      ui_text
-    mov     w0, #19                     // dispBoost model
+    mov     w0, #19
     bl      get_str
     mov     x2, x0
     mov     w0, #784
@@ -3733,12 +3757,17 @@ render_tab0:
     ldr     x9, [x22, #256]
     cmp     x9, #10
     ble     .Lt0_cb_disp_slp
+    mov     w10, #'~'
+    strb    w10, [x0], #1
     mov     x1, x9
     mov     w2, #0
     bl      fmt_int
-    adr     x1, .Ls_mw_lum
+    tst     x23, #0x1000000             // brightnessMeasured (bit 24)?
+    adr     x1, .Ls_mw_lum_t
+    adr     x10, .Ls_mw_lum
+    csel    x1, x10, x1, ne
     bl      fmt_str
-    ldr     x1, [x22, #328]             // tel[41] = screenBrightnessPct
+    ldr     x1, [x22, #328]
     mov     w2, #0
     bl      fmt_int
     mov     w9, #'%'
@@ -3758,7 +3787,13 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    add     w28, w28, #188              // advance botY anchor by convExtra!
+    add     w28, w28, #188
+    // Feed SoC CPU/GPU directly from BUCK CPU (DVFS) bottom (296, convY+142)!
+    mov     w0, #296
+    add     w1, w27, #142
+    add     w2, w27, #184
+    bl      draw_soc_stage
+    add     w28, w28, #184
     b       .Lt0_det_rt_line
 
 .Lt0_conv_cpu_only:
@@ -3793,12 +3828,14 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
     mov     x0, sp
+    mov     w9, #'~'
+    strb    w9, [x0], #1
     ldr     x1, [x22, #264]
     mov     w2, #0
     bl      fmt_int
-    adr     x1, .Ls_sp_mw_dot
+    adr     x1, .Ls_mw_eta_t
     bl      fmt_str
-    ldr     x1, [x22, #320]
+    ldr     x1, [x22, #408]
     mov     w2, #0
     bl      fmt_int
     mov     w9, #'%'
@@ -3812,6 +3849,11 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
     add     w28, w28, #188
+    mov     w0, #296
+    add     w1, w27, #142
+    add     w2, w27, #184
+    bl      draw_soc_stage
+    add     w28, w28, #184
     b       .Lt0_det_rt_line
 
 .Lt0_conv_disp_only:
@@ -3846,10 +3888,15 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
     mov     x0, sp
+    mov     w9, #'~'
+    strb    w9, [x0], #1
     ldr     x1, [x22, #256]
     mov     w2, #0
     bl      fmt_int
-    adr     x1, .Ls_mw_lum
+    tst     x23, #0x1000000
+    adr     x1, .Ls_mw_lum_t
+    adr     x10, .Ls_mw_lum
+    csel    x1, x10, x1, ne
     bl      fmt_str
     ldr     x1, [x22, #328]
     mov     w2, #0
@@ -3865,6 +3912,20 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
     add     w28, w28, #188
+    mov     w0, #296
+    add     w1, w27, #142
+    add     w2, w27, #184
+    bl      draw_soc_stage
+    add     w28, w28, #184
+    b       .Lt0_det_rt_line
+
+.Lt0_det_soc_direct:
+    // No separate CPU Buck detected -> SoC CPU/GPU fed directly from PMIC V_SYS (296, botY+178)!
+    mov     w0, #296
+    add     w1, w28, #178
+    add     w2, w28, #220
+    bl      draw_soc_stage
+    add     w28, w28, #184
 
 .Lt0_det_rt_line:
     // Routing Summary Footnote (w28 + 198)
@@ -4033,7 +4094,7 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Row 2 (Bottom centered): RAIL V_SYS [• SC2730 PMIC] (x=176, y+378, w=728, h=168, Amber)
+    // Row 2 (Bottom centered): PMIC PRINCIPAL (V_SYS) (x=176, y+378, w=728, h=168, Amber)
     mov     w0, #176
     add     w1, w20, #378
     mov     w2, #728
@@ -4045,19 +4106,11 @@ render_tab0:
     mov     w0, #17
     bl      get_str
     ldrb    w10, [x0]
-    cbz     w10, .Lt0_du_vst_def
-    mov     x0, sp
-    adr     x1, .Ls_rail_vsys_dot
-    bl      fmt_str
-    mov     w0, #17
-    bl      get_str
-    mov     x1, x0
-    mov     x0, sp
-    bl      .Ls_append_end
-    mov     x2, sp
-    b       .Lt0_du_vst_dr
-.Lt0_du_vst_def:
+    cbnz    w10, .Lt0_du_vst_pm
     adr     x2, .Ls_rail_vsys
+    b       .Lt0_du_vst_dr
+.Lt0_du_vst_pm:
+    adr     x2, .Ls_pmic_vsys_hdr
 .Lt0_du_vst_dr:
     mov     w0, #540
     add     w1, w20, #392
@@ -4066,23 +4119,29 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    mov     w0, #11
+    mov     w0, #17
     bl      get_str
+    ldrb    w10, [x0]
+    cbnz    w10, .Lt0_du_sub_pm
+    adr     x1, .Ls_dist_vsys
+    mov     x0, sp
+    bl      fmt_str
+    b       .Lt0_du_sub_tmp
+.Lt0_du_sub_pm:
     mov     x1, x0
     mov     x0, sp
     bl      fmt_str
-    ldr     x9, [x22, #336]
+.Lt0_du_sub_tmp:
+    ldr     x9, [x22, #352]
     mov     x10, #-9000
     cmp     x9, x10
     ble     .Lt0_du_soc_dr
     adr     x1, .Ls_dot_sp
     bl      fmt_str
-    ldr     x9, [x22, #336]
-    add     x9, x9, #5
-    mov     x10, #10
-    sdiv    x1, x9, x10
-    mov     w2, #0
-    bl      fmt_int
+    ldr     x1, [x22, #352]
+    mov     w2, #1
+    mov     w3, #0
+    bl      fmt_dec
     adr     x1, .Ls_degc
     bl      fmt_str
 .Lt0_du_soc_dr:
@@ -4134,10 +4193,10 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Downstream Converters below centered RAIL V_SYS in unplugged mode (y+546 -> y+592)
+    // Downstream Converters below centered PMIC V_SYS -> SoC CPU/GPU in unplugged mode!
     add     w28, w20, #560              // default footnote Y
     tst     x23, #0x600000
-    beq     .Lt0_du_rt
+    beq     .Lt0_du_soc_direct
 
     add     w27, w20, #592              // convY = y + 546 + 46
     mov     w0, #540
@@ -4185,7 +4244,7 @@ render_tab0:
     ldr     w3, =C_AMB
     bl      ui_circle
 
-    // Left CPU Buck box
+    // Left CPU Buck box with η ~90%
     mov     w0, #76
     mov     w1, w27
     mov     w2, #440
@@ -4210,12 +4269,14 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
     mov     x0, sp
+    mov     w9, #'~'
+    strb    w9, [x0], #1
     ldr     x1, [x22, #264]
     mov     w2, #0
     bl      fmt_int
-    adr     x1, .Ls_sp_mw_dot
+    adr     x1, .Ls_mw_eta_t
     bl      fmt_str
-    ldr     x1, [x22, #320]
+    ldr     x1, [x22, #408]
     mov     w2, #0
     bl      fmt_int
     mov     w9, #'%'
@@ -4259,10 +4320,15 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
     mov     x0, sp
+    mov     w9, #'~'
+    strb    w9, [x0], #1
     ldr     x1, [x22, #256]
     mov     w2, #0
     bl      fmt_int
-    adr     x1, .Ls_mw_lum
+    tst     x23, #0x1000000
+    adr     x1, .Ls_mw_lum_t
+    adr     x10, .Ls_mw_lum
+    csel    x1, x10, x1, ne
     bl      fmt_str
     ldr     x1, [x22, #328]
     mov     w2, #0
@@ -4278,6 +4344,11 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
     add     w28, w28, #188
+    mov     w0, #296
+    add     w1, w27, #142
+    add     w2, w27, #184
+    bl      draw_soc_stage
+    add     w28, w28, #184
     b       .Lt0_du_rt
 
 .Lt0_du_c_cpu_s:
@@ -4312,12 +4383,14 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
     mov     x0, sp
+    mov     w9, #'~'
+    strb    w9, [x0], #1
     ldr     x1, [x22, #264]
     mov     w2, #0
     bl      fmt_int
-    adr     x1, .Ls_sp_mw_dot
+    adr     x1, .Ls_mw_eta_t
     bl      fmt_str
-    ldr     x1, [x22, #320]
+    ldr     x1, [x22, #408]
     mov     w2, #0
     bl      fmt_int
     mov     w9, #'%'
@@ -4331,6 +4404,11 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
     add     w28, w28, #188
+    mov     w0, #540
+    add     w1, w27, #142
+    add     w2, w27, #184
+    bl      draw_soc_stage
+    add     w28, w28, #184
     b       .Lt0_du_rt
 
 .Lt0_du_c_disp_s:
@@ -4365,10 +4443,15 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
     mov     x0, sp
+    mov     w9, #'~'
+    strb    w9, [x0], #1
     ldr     x1, [x22, #256]
     mov     w2, #0
     bl      fmt_int
-    adr     x1, .Ls_mw_lum
+    tst     x23, #0x1000000
+    adr     x1, .Ls_mw_lum_t
+    adr     x10, .Ls_mw_lum
+    csel    x1, x10, x1, ne
     bl      fmt_str
     ldr     x1, [x22, #328]
     mov     w2, #0
@@ -4384,6 +4467,19 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
     add     w28, w28, #188
+    mov     w0, #540
+    add     w1, w27, #142
+    add     w2, w27, #184
+    bl      draw_soc_stage
+    add     w28, w28, #184
+    b       .Lt0_du_rt
+
+.Lt0_du_soc_direct:
+    mov     w0, #540
+    add     w1, w20, #546
+    add     w2, w20, #588
+    bl      draw_soc_stage
+    add     w28, w28, #184
 
 .Lt0_du_rt:
     mov     w0, #540
@@ -4489,6 +4585,11 @@ render_tab0:
     ldr     x1, [x22, #8]               // vInUv
     cmp     x1, #1000
     blt     .Lt0_l1_na
+    tst     x23, #4                     // hasLiveVbus?
+    bne     .Lt0_l1_nt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_l1_nt:
     mov     x9, #1000
     sdiv    x1, x1, x9
     mov     w2, #3
@@ -4559,6 +4660,16 @@ render_tab0:
     bl      ui_text
 
     mov     x0, sp
+    tst     x23, #1                     // plugged?
+    beq     .Lt0_l2_nt
+    tst     x23, #8                     // hasLiveInputCurrent?
+    beq     .Lt0_l2_t
+    tst     x23, #16                    // pInEstimated?
+    beq     .Lt0_l2_nt
+.Lt0_l2_t:
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_l2_nt:
     ldr     x1, [x22, #16]
     mov     w2, #0
     bl      fmt_curr
@@ -4636,6 +4747,13 @@ render_tab0:
     bl      ui_text
 
     mov     x0, sp
+    tst     x23, #1
+    beq     .Lt0_l3_nt
+    tst     x23, #16                    // pInEstimated?
+    beq     .Lt0_l3_nt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_l3_nt:
     ldr     x1, [x22, #24]
     mov     w2, #0
     bl      fmt_watts
@@ -5095,6 +5213,11 @@ render_tab0:
     ldr     x9, [x22, #168]
     cmp     x9, #0
     blt     .Lt0_eg_na
+    tst     x23, #16                    // pInEstimated -> global eff estimated!
+    beq     .Lt0_eg_nt
+    mov     w10, #'~'
+    strb    w10, [x0], #1
+.Lt0_eg_nt:
     mov     x1, x9
     mov     w2, #1
     mov     w3, #0
@@ -5126,6 +5249,11 @@ render_tab0:
     ldr     x9, [x22, #152]
     cmp     x9, #0
     blt     .Lt0_pl_na
+    tst     x23, #512                   // isEffPmicEstimated -> losses estimated!
+    beq     .Lt0_pl_nt
+    mov     w10, #'~'
+    strb    w10, [x0], #1
+.Lt0_pl_nt:
     mov     x1, x9
     mov     w2, #0
     bl      fmt_watts
@@ -5234,6 +5362,11 @@ render_tab0:
     bl      fmt_watts
     adr     x1, .Ls_pert_dot
     bl      fmt_str
+    tst     x23, #512
+    beq     .Lt0_bl_lnt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_bl_lnt:
     ldr     x1, [x22, #152]
     cmp     x1, #0
     csel    x1, xzr, x1, lt
@@ -5284,6 +5417,13 @@ render_tab0:
     mov     x0, sp
     adr     x1, .Ls_in_sp
     bl      fmt_str
+    tst     x23, #1
+    beq     .Lt0_ch_in_nt
+    tst     x23, #16
+    beq     .Lt0_ch_in_nt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_ch_in_nt:
     ldr     x1, [x22, #24]
     mov     w2, #0
     bl      fmt_watts
@@ -5326,6 +5466,11 @@ render_tab0:
     mov     x0, sp
     adr     x1, .Ls_sys_sp
     bl      fmt_str
+    tst     x23, #32
+    beq     .Lt0_ch_sy_nt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_ch_sy_nt:
     ldr     x1, [x22, #128]
     mov     w2, #0
     bl      fmt_watts
@@ -6167,6 +6312,211 @@ render_tab0:
 .size render_tab0, .-render_tab0
 
 // ============================================================================
+// Helper: draw_soc_stage(x19=ctx, w0=srcX, w1=srcY, w2=socY, x22=&g_tel, x23=flags)
+// Draws the dedicated SoC CPU / GPU block DOWNSTREAM of Buck CPU (or PMIC V_SYS)
+// with live CPU load %, CPU peak freq (GHz/MHz), GPU load %, GPU freq (MHz) & die temps!
+// ============================================================================
+.type draw_soc_stage, %function
+draw_soc_stage:
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x20, x21, [sp, #16]
+    stp     x24, x25, [sp, #32]
+    sub     sp, sp, #192
+
+    mov     w20, w0                     // srcX
+    mov     w21, w1                     // srcY
+    mov     w24, w2                     // socY
+
+    // Feed wire from Buck CPU (srcX, srcY) -> SoC CPU/GPU top center (540, socY)
+    cmp     w20, #540
+    beq     .Lsoc_wire_str
+    mov     w0, w20
+    mov     w1, w21
+    add     w2, w21, #20
+    mov     w3, #540
+    mov     w4, w24
+    ldr     w5, =C_AMB
+    mov     w6, #1
+    bl      ui_flow_bus
+    b       .Lsoc_box
+.Lsoc_wire_str:
+    mov     w0, #540
+    mov     w1, w21
+    mov     w2, #540
+    mov     w3, w24
+    ldr     w4, =C_AMB
+    mov     w5, #1
+    bl      ui_flow_wire
+
+.Lsoc_box:
+    // Full-width sleek SoC CPU / GPU box (x=76, socY, w=928, h=142, r=26, Violet tint)
+    mov     w0, #76
+    mov     w1, w24
+    mov     w2, #928
+    mov     w3, #142
+    mov     w4, #26
+    ldr     w5, =C_VIO
+    bl      ui_tint_box
+
+    // Line 1: "SoC CPU / GPU • Tiger T618 (UMS512-AC)"
+    mov     x0, sp
+    adr     x1, .Ls_soc_hdr_pfx
+    bl      fmt_str
+    mov     w0, #11                     // soc model
+    bl      get_str
+    mov     x1, x0
+    mov     x0, sp
+    bl      .Ls_append_end
+    mov     w0, #540
+    add     w1, w24, #14
+    mov     x2, sp
+    ldr     w3, =C_VIO
+    mov     w4, #5
+    mov     w5, #1
+    bl      ui_text
+
+    // Line 2: "CPU 56% • 2.00 GHz   |   GPU 45% • 384 MHz"
+    mov     x0, sp
+    adr     x1, .Ls_cpu_sp
+    bl      fmt_str
+    ldr     x1, [x22, #320]             // tel[40] = cpuLoadPct
+    mov     w2, #0
+    bl      fmt_int
+    mov     w9, #'%'
+    strb    w9, [x0], #1
+    strb    wzr, [x0]
+    ldr     x9, [x22, #384]             // tel[48] = cpuCurMhz
+    cmp     x9, #100
+    blt     .Lsoc_l2_gpu
+    adr     x1, .Ls_dot_sp
+    bl      fmt_str
+    ldr     x9, [x22, #384]
+    cmp     x9, #1000
+    blt     .Lsoc_cpu_mhz
+    // Format GHz (2 decimals: (mhz + 5) / 10)
+    add     x1, x9, #5
+    mov     x10, #10
+    sdiv    x1, x1, x10
+    mov     w2, #2
+    mov     w3, #0
+    bl      fmt_dec
+    adr     x1, .Ls_sp_ghz
+    bl      fmt_str
+    b       .Lsoc_l2_gpu
+.Lsoc_cpu_mhz:
+    mov     x1, x9
+    mov     w2, #0
+    bl      fmt_int
+    adr     x1, .Ls_sp_mhz
+    bl      fmt_str
+
+.Lsoc_l2_gpu:
+    ldr     x9, [x22, #392]             // tel[49] = gpuCurMhz
+    ldr     x10, [x22, #400]            // tel[50] = gpuLoadPct
+    cmp     x9, #10
+    bge     .Lsoc_gpu_show
+    cmp     x10, #0
+    blt     .Lsoc_l2_dr
+.Lsoc_gpu_show:
+    adr     x1, .Ls_pipe_gpu
+    bl      fmt_str
+    ldr     x10, [x22, #400]
+    cmp     x10, #0
+    blt     .Lsoc_gpu_frq
+    mov     x1, x10
+    mov     w2, #0
+    bl      fmt_int
+    mov     w9, #'%'
+    strb    w9, [x0], #1
+    strb    wzr, [x0]
+    ldr     x9, [x22, #392]
+    cmp     x9, #10
+    blt     .Lsoc_l2_dr
+    adr     x1, .Ls_dot_sp
+    bl      fmt_str
+.Lsoc_gpu_frq:
+    ldr     x9, [x22, #392]
+    cmp     x9, #10
+    blt     .Lsoc_l2_dr
+    mov     x1, x9
+    mov     w2, #0
+    bl      fmt_int
+    adr     x1, .Ls_sp_mhz
+    bl      fmt_str
+.Lsoc_l2_dr:
+    mov     w0, #540
+    add     w1, w24, #50
+    mov     x2, sp
+    ldr     w3, =C_TXT
+    mov     w4, #2
+    mov     w5, #1
+    bl      ui_text
+
+    // Line 3: "CPU ~867 mW • GPU ~215 mW • CPU 46°C • GPU 41°C"
+    mov     x0, sp
+    adr     x1, .Ls_cpu_tsp
+    bl      fmt_str
+    // Delivered SoC CPU power = cpuMw * cpuBuckEffPct / 100
+    ldr     x9, [x22, #264]             // cpuMw
+    ldr     x10, [x22, #408]            // cpuBuckEffPct
+    cmp     x10, #50
+    mov     x11, #90
+    csel    x10, x11, x10, lt
+    mul     x9, x9, x10
+    mov     x11, #100
+    udiv    x1, x9, x11
+    mov     w2, #0
+    bl      fmt_int
+    adr     x1, .Ls_sp_mw
+    bl      fmt_str
+
+    ldr     x9, [x22, #336]             // tempCpuC*10
+    mov     x10, #-9000
+    cmp     x9, x10
+    ble     .Lsoc_l3_gtmp
+    adr     x1, .Ls_dot_cpu
+    bl      fmt_str
+    ldr     x9, [x22, #336]
+    add     x9, x9, #5
+    mov     x10, #10
+    sdiv    x1, x9, x10
+    mov     w2, #0
+    bl      fmt_int
+    adr     x1, .Ls_degc
+    bl      fmt_str
+.Lsoc_l3_gtmp:
+    ldr     x9, [x22, #344]             // tel[43] = tempGpuC*10
+    mov     x10, #-9000
+    cmp     x9, x10
+    ble     .Lsoc_l3_dr
+    adr     x1, .Ls_dot_gpu
+    bl      fmt_str
+    ldr     x9, [x22, #344]
+    add     x9, x9, #5
+    mov     x10, #10
+    sdiv    x1, x9, x10
+    mov     w2, #0
+    bl      fmt_int
+    adr     x1, .Ls_degc
+    bl      fmt_str
+.Lsoc_l3_dr:
+    mov     w0, #540
+    add     w1, w24, #96
+    mov     x2, sp
+    ldr     w3, =C_SUB
+    mov     w4, #4
+    mov     w5, #1
+    bl      ui_text
+
+    add     sp, sp, #192
+    ldp     x24, x25, [sp, #32]
+    ldp     x20, x21, [sp, #16]
+    ldp     x29, x30, [sp], #48
+    ret
+.size draw_soc_stage, .-draw_soc_stage
+
+// ============================================================================
 // Read-Only Strings & Float Constants
 // ============================================================================
 .section .rodata
@@ -6186,13 +6536,14 @@ render_tab0:
 .Ls_det_off:    .asciz "DÉTAIL"
 .Ls_det_on:     .asciz "DÉTAIL ON"
 .Ls_pmic_eta:   .asciz "PMIC η"
-.Ls_dash:       .asciz "—"
-.Ls_dash_v:     .asciz "— V"
-.Ls_dash_mo:    .asciz "— mΩ"
+.Ls_dash:       .asciz "--"
+.Ls_dash_v:     .asciz "-- V"
+.Ls_dash_mo:    .asciz "-- mΩ"
 .Ls_entree:     .asciz "ENTRÉE"
 .Ls_qi_in:      .asciz "SANS-FIL"
 .Ls_conso_act:  .asciz "conso active"
 .Ls_dot_neg:    .asciz " • -"
+.Ls_dot_tneg:   .asciz " • ~-"
 .Ls_actif_caps: .asciz "ACTIF"
 .Ls_buck_w:     .asciz "Buck"
 .Ls_bypass_w:   .asciz "Bypass"
@@ -6236,8 +6587,21 @@ render_tab0:
 .Ls_neg_hv:     .asciz "Négociation HV (AFC)"
 .Ls_buck_cpu_hdr:.asciz "BUCK CPU (DVFS)"
 .Ls_boost_disp_hdr:.asciz "BOOST ÉCRAN / LED"
+.Ls_pmic_vsys_hdr:.asciz "PMIC PRINCIPAL (V_SYS)"
+.Ls_dist_vsys:  .asciz "Distribution V_SYS"
+.Ls_mw_eta_t:   .asciz " mW • η ~"
 .Ls_sp_mw_dot:  .asciz " mW • "
 .Ls_mw_lum:     .asciz " mW • Lum. "
+.Ls_mw_lum_t:   .asciz " mW • ~Lum. "
+.Ls_soc_hdr_pfx:.asciz "SoC CPU / GPU • "
+.Ls_cpu_sp:     .asciz "CPU "
+.Ls_cpu_tsp:    .asciz "CPU ~"
+.Ls_sp_mw:      .asciz " mW"
+.Ls_sp_ghz:     .asciz " GHz"
+.Ls_sp_mhz:     .asciz " MHz"
+.Ls_pipe_gpu:   .asciz "  |  GPU "
+.Ls_dot_cpu:    .asciz " • CPU "
+.Ls_dot_gpu:    .asciz " • GPU "
 .Ls_fet_ferme:  .asciz "BATT-FET • FERMÉ"
 .Ls_fet_iso:    .asciz "BATT-FET • ISOLÉ"
 .Ls_rail_vsys:  .asciz "RAIL SYSTÈME (V_SYS)"
@@ -6361,7 +6725,7 @@ g_hits:         .skip 1280              // 64 * 20 bytes
 
 g_has_tel:      .skip 4
 .align 3
-g_tel:          .skip 384               // 48 * 8 bytes
+g_tel:          .skip 416               // 52 * 8 bytes
 g_str_off:      .skip 96                // 24 * 4 bytes
 g_str:          .skip 2048
 

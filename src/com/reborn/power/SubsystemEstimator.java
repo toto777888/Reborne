@@ -24,8 +24,8 @@ public final class SubsystemEstimator {
 
     public static final class Breakdown {
         public long screenMw, cpuMw, modemMw, wifiMw, btMw, nfcMw, gpsSensorsMw, otherMw, totalMw;
-        public int cpuLoadPct, screenBrightnessPct;
-        public boolean screenOn, wifiActive, cellularActive, btOn, nfcOn, gpsOn, calibrated;
+        public int cpuLoadPct, screenBrightnessPct, cpuCurMhz;
+        public boolean screenOn, wifiActive, cellularActive, btOn, nfcOn, gpsOn, calibrated, brightnessMeasured;
     }
 
     private final Context appCtx;
@@ -129,18 +129,41 @@ public final class SubsystemEstimator {
     }
 
     public Breakdown estimate(long vBatUv, long measuredTotalMw, boolean isUnpluggedDischarging) {
+        return estimate(vBatUv, measuredTotalMw, isUnpluggedDischarging, -1);
+    }
+
+    public Breakdown estimate(long vBatUv, long measuredTotalMw, boolean isUnpluggedDischarging, int hwBrightnessPct) {
         Breakdown b = new Breakdown();
         int vBatMv = vBatUv > 2_500_000L ? (int) (vBatUv / 1000L) : 3900;
 
         b.screenOn = (pm == null) || pm.isInteractive();
         int rawBr = 120;
-        try { rawBr = Settings.System.getInt(appCtx.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 120); }
-        catch (Throwable ignored) {}
-        rawBr = Math.max(0, Math.min(255, rawBr));
-        b.screenBrightnessPct = (rawBr * 100 + 127) / 255;
+        if (hwBrightnessPct >= 0 && hwBrightnessPct <= 100) {
+            b.screenBrightnessPct = hwBrightnessPct;
+            b.brightnessMeasured = true;
+            rawBr = (hwBrightnessPct * 255 + 50) / 100;
+        } else {
+            int sysBr = readDirectBacklightPct();
+            if (sysBr >= 0) {
+                b.screenBrightnessPct = sysBr;
+                b.brightnessMeasured = true;
+                rawBr = (sysBr * 255 + 50) / 100;
+            } else {
+                try { rawBr = Settings.System.getInt(appCtx.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 120); }
+                catch (Throwable ignored) {}
+                rawBr = Math.max(0, Math.min(255, rawBr));
+                b.screenBrightnessPct = (rawBr * 100 + 127) / 255;
+                b.brightnessMeasured = false;
+            }
+        }
+        if (!b.screenOn) {
+            b.screenBrightnessPct = 0;
+            rawBr = 0;
+        }
 
         int asmLoad = NativeCore.readCpuLoadPct(cpuCount, cpuMaxFreqKhz);
         b.cpuLoadPct = asmLoad >= 0 ? asmLoad : 25;
+        b.cpuCurMhz = readCpuPeakMhz();
 
         boolean wifiOn = false, cellNet = false, wifiNet = false, audioActive = false;
         try { wifiOn = wm != null && wm.isWifiEnabled(); } catch (Throwable ignored) {}
@@ -239,6 +262,31 @@ public final class SubsystemEstimator {
         b.totalMw = sub + b.otherMw;
         b.calibrated = (calCount >= 3);
         return b;
+    }
+
+    private int readCpuPeakMhz() {
+        long peakKhz = 0L;
+        for (int i = 0; i < cpuCount; i++) {
+            long f = NativeCore.readSysfsLong("/sys/devices/system/cpu/cpu" + i + "/cpufreq/scaling_cur_freq");
+            if (f > peakKhz && f < 10_000_000L) peakKhz = f;
+        }
+        return peakKhz > 0L ? (int) ((peakKhz + 500L) / 1000L) : 0;
+    }
+
+    private int readDirectBacklightPct() {
+        java.io.File blDir = new java.io.File("/sys/class/backlight");
+        java.io.File[] dirs = blDir.listFiles();
+        if (dirs == null) return -1;
+        for (java.io.File d : dirs) {
+            long cur = NativeCore.readSysfsLong(d.getAbsolutePath() + "/actual_brightness");
+            if (cur == NativeCore.SYSFS_ERR || cur < 0) cur = NativeCore.readSysfsLong(d.getAbsolutePath() + "/brightness");
+            long max = NativeCore.readSysfsLong(d.getAbsolutePath() + "/max_brightness");
+            if (cur != NativeCore.SYSFS_ERR && max != NativeCore.SYSFS_ERR && cur >= 0 && max > 0) {
+                int pct = (int) Math.min(100L, (cur * 100L + max / 2L) / max);
+                return pct;
+            }
+        }
+        return -1;
     }
 
     private static double parseDouble(String s, double def) {
