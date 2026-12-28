@@ -285,7 +285,11 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
             case 11: case 12: case 13:
                 histMode = act - 11; refreshHistoryAsync();
                 break;
-            case 14: refreshConsoAsync(true); break;
+            case 14:
+                toast("Actualisation du bilan…");
+                refreshHistoryAsync();
+                refreshConsoAsync(true);
+                break;
             case 15:
                 try { startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)); } catch (Throwable ignored) {}
                 break;
@@ -460,6 +464,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 NativeCore.nativeUiUpdateConso(fl, (int) Math.round(r.totalDrainMah * 10.0), sCnt, aCnt,
                         vals, sb.toString().getBytes(StandardCharsets.UTF_8));
                 requestRender();
+                if (force) mainH.post(new Runnable() { @Override public void run() { toast("Bilan actualisé"); } });
             }
         }, "reborne-conso");
         t.setDaemon(true);

@@ -1242,7 +1242,7 @@ render_tab1:
     fmov    s23, w9
     b       .Lt1_m0_lp
 
-    // ---- MODE 1: STACKED SUBSYSTEMS ----
+    // ---- MODE 1: SMOOTH CONTINUOUS STACKED AREA BANDS (NO BLOCKY OVERLAPPING BARS!) ----
 .Lt1_hm_sub:
     mov     w24, #2000
     mov     w9, #0
@@ -1271,6 +1271,7 @@ render_tab1:
     sdiv    w24, w24, w9
     mul     w24, w24, w9
 
+    // 3 horizontal gridlines: maxW, midW, 0W
     mov     w0, #152
     add     w1, w20, #298
     mov     w2, #848
@@ -1279,7 +1280,8 @@ render_tab1:
     bl      ui_fill_rect
     mov     x0, sp
     mov     w9, #1000
-    sdiv    x1, x24, x9
+    sdiv    w1, w24, w9
+    sxtw    x1, w1
     mov     w2, #0
     bl      fmt_int
     mov     w9, #'W'
@@ -1287,6 +1289,31 @@ render_tab1:
     strb    wzr, [x0]
     mov     w0, #140
     add     w1, w20, #284
+    mov     x2, sp
+    ldr     w3, =C_DIM
+    mov     w4, #4
+    mov     w5, #2
+    bl      ui_text
+
+    mov     w0, #152
+    add     w1, w20, #472
+    mov     w2, #848
+    mov     w3, #2
+    ldr     w4, =C_GRID
+    bl      ui_fill_rect
+    mov     x0, sp
+    lsr     w9, w24, #1
+    mov     w10, #100
+    sdiv    w1, w9, w10                 // deciW for clean 0.5W/1.5W labels!
+    sxtw    x1, w1
+    mov     w2, #1
+    mov     w3, #0
+    bl      fmt_dec
+    mov     w9, #'W'
+    strb    w9, [x0], #1
+    strb    wzr, [x0]
+    mov     w0, #140
+    add     w1, w20, #458
     mov     x2, sp
     ldr     w3, =C_DIM
     mov     w4, #4
@@ -1307,76 +1334,236 @@ render_tab1:
     mov     w5, #2
     bl      ui_text
 
-    mov     w9, #848
-    sdiv    w28, w9, w26
-    cmp     w28, #6
-    mov     w9, #6
-    csel    w28, w9, w28, lt
-    cmp     w28, #18
-    mov     w9, #18
-    csel    w28, w9, w28, gt            // barW 6..18
-
-    mov     w9, #0
-    fmov    s23, w9
-.Lt1_m1_lp:
-    fmov    w9, s23
-    cmp     w9, w26
-    bge     .Lt1_h_time
-    mov     w10, #48
-    mul     w10, w9, w10
-    add     x11, x27, w10, uxtw
-    ldr     w12, [x11, #0]
+    // Handle single point cleanly (narrow 8px stacked column)
+    cmp     w26, #2
+    bge     .Lt1_m1_bands
+    ldr     w12, [x27, #0]
     fmov    w13, s20
     fmov    w14, s21
     sub     w12, w12, w13
     mov     w15, #848
     mul     w12, w12, w15
     sdiv    w12, w12, w14
-    add     w12, w12, #152
-    fmov    s24, w12                    // bx
+    add     w12, w12, #148
+    fmov    s24, w12
     add     w13, w20, #646
-    fmov    s25, w13                    // curBotY
-
-    // 5 stacked slices: screen(16)=Cyan, cpu(20)=Amb, modem(24)=Cor, wifi(28)=Blue, other(32)=Vio
+    fmov    s25, w13
     mov     w14, #0
     fmov    s26, w14
-.Lt1_m1_sl:
+.Lt1_m1_single:
     fmov    w14, s26
     cmp     w14, #5
-    bge     .Lt1_m1_next
-    fmov    w9, s23
-    mov     w10, #48
-    mul     w10, w9, w10
-    add     x11, x27, w10, uxtw
+    bge     .Lt1_h_time
     add     w15, w14, #4
-    ldr     w16, [x11, w15, uxtw #2]
+    ldr     w16, [x27, w15, uxtw #2]
     cmp     w16, #5
-    blt     .Lt1_m1_sln
+    blt     .Lt1_m1_sn
     mov     w10, #348
     mul     w16, w16, w10
     sdiv    w16, w16, w24
-    cbz     w16, .Lt1_m1_sln
+    cbz     w16, .Lt1_m1_sn
     fmov    w1, s25
     sub     w1, w1, w16
     fmov    s25, w1
     fmov    w0, s24
-    mov     w2, w28
+    mov     w2, #8
     mov     w3, w16
     adrp    x10, .Lsub_st_col
     add     x10, x10, :lo12:.Lsub_st_col
     ldr     w4, [x10, w14, uxtw #2]
     bl      ui_fill_rect
-.Lt1_m1_sln:
+.Lt1_m1_sn:
     fmov    w14, s26
     add     w14, w14, #1
     fmov    s26, w14
-    b       .Lt1_m1_sl
+    b       .Lt1_m1_single
 
-.Lt1_m1_next:
+.Lt1_m1_bands:
+    // Smooth continuous stacked trapezoids + AA top lines for every segment i = 1..cnt-1!
+    // Stack workspace: [sp+128..151] = cumY0[6] (yBot..top5), [sp+152..175] = cumY1[6]
+    mov     w9, #1
+    fmov    s23, w9                     // seg idx i = 1..cnt-1
+.Lt1_m1_seg:
+    fmov    w9, s23
+    cmp     w9, w26
+    bge     .Lt1_h_time
+
+    mov     w10, #48
+    sub     w11, w9, #1
+    mul     w11, w11, w10
+    add     x12, x27, w11, uxtw         // p0
+    mul     w11, w9, w10
+    add     x13, x27, w11, uxtw         // p1
+
+    // Gap break check
+    ldr     w14, [x12, #0]
+    ldr     w15, [x13, #0]
+    sub     w16, w15, w14
+    fmov    w17, s21
+    lsr     w10, w17, #3
+    cmp     w10, #360
+    mov     w11, #360
+    csel    w10, w11, w10, lt
+    cmp     w16, w10
+    bgt     .Lt1_m1_segn
+
+    // Map ts0 -> x0, ts1 -> x1 in [152..1000]
+    fmov    w10, s20
+    sub     w14, w14, w10
+    mov     w11, #848
+    mul     w14, w14, w11
+    sdiv    w14, w14, w17
+    add     w14, w14, #152              // x0
+    sub     w15, w15, w10
+    mul     w15, w15, w11
+    sdiv    w15, w15, w17
+    add     w15, w15, #152              // x1
+    cmp     w15, w14
+    blt     .Lt1_m1_segn
+    fmov    s24, w14                    // x0
+    fmov    s25, w15                    // x1
+
+    // Build cumulative Y arrays cumY0[0..5] and cumY1[0..5] on stack [sp+128..175]
+    add     w16, w20, #646              // yBot
+    str     w16, [sp, #128]             // cumY0[0] = yBot
+    str     w16, [sp, #152]             // cumY1[0] = yBot
+    mov     w10, #0                     // sum0
+    mov     w11, #0                     // sum1
+    mov     w14, #0                     // k = 0..4
+.Lt1_m1_cum:
+    add     w15, w14, #4
+    ldr     w17, [x12, w15, uxtw #2]
+    cmp     w17, #0
+    csel    w17, wzr, w17, lt
+    add     w10, w10, w17
+    ldr     w17, [x13, w15, uxtw #2]
+    cmp     w17, #0
+    csel    w17, wzr, w17, lt
+    add     w11, w11, w17
+
+    mov     w15, #348
+    mul     w17, w10, w15
+    sdiv    w17, w17, w24
+    cmp     w17, #348
+    csel    w17, w15, w17, gt
+    sub     w17, w16, w17               // y0[k+1]
+    add     x9, sp, #132
+    str     w17, [x9, w14, uxtw #2]
+
+    mul     w17, w11, w15
+    sdiv    w17, w17, w24
+    cmp     w17, #348
+    csel    w17, w15, w17, gt
+    sub     w17, w16, w17               // y1[k+1]
+    add     x9, sp, #156
+    str     w17, [x9, w14, uxtw #2]
+
+    add     w14, w14, #1
+    cmp     w14, #5
+    blt     .Lt1_m1_cum
+
+    // Render all 5 smooth stacked area ribbons between x0 and x1!
+    mov     w28, #0                     // layer k = 0..4
+.Lt1_m1_lay:
+    cmp     w28, #5
+    bge     .Lt1_m1_segn
+
+    add     x9, sp, #128
+    ldr     w10, [x9, w28, uxtw #2]     // yLo0 = cumY0[k]
+    add     w14, w28, #1
+    ldr     w11, [x9, w14, uxtw #2]     // yHi0 = cumY0[k+1]
+    add     x9, sp, #152
+    ldr     w12, [x9, w28, uxtw #2]     // yLo1 = cumY1[k]
+    ldr     w13, [x9, w14, uxtw #2]     // yHi1 = cumY1[k+1]
+
+    // Skip empty ribbon
+    cmp     w10, w11
+    bne     .Lt1_m1_nonemp
+    cmp     w12, w13
+    beq     .Lt1_m1_layn
+
+.Lt1_m1_nonemp:
+    // Save yLo0, yHi0, yLo1, yHi1 in stack [sp+176..191]
+    str     w10, [sp, #176]
+    str     w11, [sp, #180]
+    str     w12, [sp, #184]
+    str     w13, [sp, #188]
+
+    // Soft translucent band fill color (alpha 0xA8)
+    adrp    x9, .Lsub_st_col
+    add     x9, x9, :lo12:.Lsub_st_col
+    ldr     w14, [x9, w28, uxtw #2]
+    str     w14, [sp, #192]             // opaque line color
+    and     w14, w14, #0x00FFFFFF
+    ldr     w15, =0xA8000000
+    orr     w14, w14, w15
+    str     w14, [sp, #196]             // translucent fill color
+
+    // Interpolate 1px vertical strips across px = x0 .. x1 (step 1px -> zero gaps, zero overlap!)
+    fmov    w15, s24                    // x0
+    fmov    w16, s25                    // x1
+    sub     w17, w16, w15               // dx >= 0
+    cmp     w17, #1
+    mov     w9, #1
+    csel    w17, w9, w17, lt            // denom >= 1
+    str     w17, [sp, #200]
+    str     w15, [sp, #204]             // px cursor = x0
+
+.Lt1_m1_col:
+    ldr     w0, [sp, #204]              // px
+    fmov    w16, s25                    // x1
+    cmp     w0, w16
+    bgt     .Lt1_m1_topedge
+
+    fmov    w15, s24                    // x0
+    sub     w9, w0, w15                 // t = px - x0
+    ldr     w17, [sp, #200]             // denom
+
+    ldr     w10, [sp, #176]             // yLo0
+    ldr     w12, [sp, #184]             // yLo1
+    sub     w12, w12, w10
+    mul     w12, w12, w9
+    sdiv    w12, w12, w17
+    add     w12, w10, w12               // yLo(px)
+
+    ldr     w11, [sp, #180]             // yHi0
+    ldr     w13, [sp, #188]             // yHi1
+    sub     w13, w13, w11
+    mul     w13, w13, w9
+    sdiv    w13, w13, w17
+    add     w1, w11, w13                // yHi(px)
+
+    subs    w3, w12, w1                 // h = yLo - yHi
+    ble     .Lt1_m1_coln
+    mov     w2, #1
+    ldr     w4, [sp, #196]              // translucent fill
+    bl      ui_fill_rect
+
+.Lt1_m1_coln:
+    ldr     w0, [sp, #204]
+    add     w0, w0, #1
+    str     w0, [sp, #204]
+    b       .Lt1_m1_col
+
+.Lt1_m1_topedge:
+    // Crisp 2px anti-aliased top border along the ribbon!
+    fmov    w0, s24
+    ldr     w1, [sp, #180]
+    fmov    w2, s25
+    ldr     w3, [sp, #188]
+    ldr     w4, [sp, #192]
+    mov     w5, #2
+    bl      ui_line
+
+.Lt1_m1_layn:
+    add     w28, w28, #1
+    b       .Lt1_m1_lay
+
+.Lt1_m1_segn:
     fmov    w9, s23
     add     w9, w9, #1
     fmov    s23, w9
-    b       .Lt1_m1_lp
+    b       .Lt1_m1_seg
 
     // ---- MODE 2: BATTERY % (LEFT) & TEMP °C (RIGHT 0..60°C) ----
 .Lt1_hm_bat:
@@ -1642,24 +1829,24 @@ render_tab1:
     mov     w5, #0
     bl      ui_text
 
-    // Circular Refresh Button (x=936, y+22, w=72, h=62, r=31)
-    mov     w0, #936
-    add     w1, w20, #22
-    mov     w2, #72
-    mov     w3, #62
-    mov     w4, #31
+    // Sleek compact circular Refresh Button (48x48, r=24) with generous 84x80 hit-box!
+    mov     w0, #958
+    add     w1, w20, #24
+    mov     w2, #48
+    mov     w3, #48
+    mov     w4, #24
     ldr     w5, =0x1AEED322
     ldr     w6, =0x90EED322
     bl      ui_rrect
-    mov     w0, #972
-    add     w1, w20, #53
-    mov     w2, #15
+    mov     w0, #982
+    add     w1, w20, #48
+    mov     w2, #11
     ldr     w3, =C_CYAN
     bl      ui_icon_refresh
-    mov     w0, #928
-    add     w1, w20, #16
-    mov     w2, #88
-    mov     w3, #74
+    mov     w0, #936
+    add     w1, w20, #8
+    mov     w2, #84
+    mov     w3, #80
     mov     w4, #14
     bl      ui_hit_add
 
@@ -1750,13 +1937,38 @@ render_tab1:
     fmov    s22, w13
     fmov    s23, w17
 
+    // Format right-aligned "614.0 mAh • 39%" (percentage of total drain!)
     mov     x0, sp
     sxtw    x1, w13
     mov     w2, #1
     mov     w3, #0
     bl      fmt_dec
+    adrp    x9, g_c_total
+    ldr     w10, [x9, :lo12:g_c_total]
+    cmp     w10, #1
+    blt     .Lt1_cs_nopct
+    adr     x1, .Ls1_mah_dot
+    bl      fmt_str
+    fmov    w13, s22
+    adrp    x9, g_c_total
+    ldr     w10, [x9, :lo12:g_c_total]
+    mov     w11, #100
+    mul     w12, w13, w11
+    add     w12, w12, w10, lsr #1
+    udiv    w12, w12, w10
+    cmp     w12, #100
+    csel    w12, w11, w12, gt
+    sxtw    x1, w12
+    mov     w2, #0
+    bl      fmt_int
+    mov     w9, #'%'
+    strb    w9, [x0], #1
+    strb    wzr, [x0]
+    b       .Lt1_cs_val_dr
+.Lt1_cs_nopct:
     adr     x1, .Ls1_sp_mah
     bl      fmt_str
+.Lt1_cs_val_dr:
     mov     w0, #1008
     add     w1, w28, #4
     mov     x2, sp
