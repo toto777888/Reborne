@@ -181,6 +181,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         surfaceReady = true;
         renderH.post(new Runnable() {
             @Override public void run() {
+                FontAtlas.ensureUploaded();
                 NativeCore.nativeUiSetSurface(holder.getSurface(), width, height, topInsetPx, botInsetPx);
                 pushPrefs();
                 NativeCore.nativeUiRender(phaseMilli);
@@ -421,7 +422,12 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 | (s.hasLiveInputCurrent ? 8L : 0L) | (s.pInEstimated ? 16L : 0L) | (s.pSysEstimated ? 32L : 0L)
                 | (s.hasBuckOutput ? 64L : 0L) | (s.aiclActive ? 128L : 0L) | (s.isThrottled ? 256L : 0L)
                 | (s.isEffPmicEstimated() ? 512L : 0L) | (s.vSysMeasured ? 1024L : 0L) | (directPps ? 2048L : 0L)
-                | (b != null && b.calibrated ? 4096L : 0L);
+                | (b != null && b.calibrated ? 4096L : 0L)
+                | (b != null && b.wifiActive ? 8192L : 0L)
+                | (b != null && b.cellularActive ? 16384L : 0L)
+                | (b != null && b.btOn ? 32768L : 0L)
+                | (b != null && b.nfcOn ? 65536L : 0L)
+                | (b != null && b.gpsOn ? 131072L : 0L);
 
         telBuf[0] = fl; telBuf[1] = s.vInUv; telBuf[2] = s.iInUa; telBuf[3] = s.pInMw;
         telBuf[4] = s.vInMaxUv; telBuf[5] = s.iInMaxUa; telBuf[6] = s.iInputLimitUa;
@@ -464,7 +470,9 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
             else if (rl.contains("sans-fil") && !Float.isNaN(s.tempQiC)) tmp = Fmt.f1(s.tempQiC) + "°C";
             else if (rl.contains("fuel")) tmp = Fmt.d1(s.tempDeciC) + "°C";
             else if (rl.contains("soc") && !Float.isNaN(s.tempCpuC)) tmp = "CPU " + Math.round(s.tempCpuC) + "°C";
-            chipsSb.append(c.role).append('|').append(c.model).append('|').append(tmp).append('\n');
+            String det = c.details == null ? "" : c.details;
+            if (!tmp.isEmpty()) det = det.isEmpty() ? tmp : (det + " • " + tmp);
+            chipsSb.append(c.role).append('|').append(c.model).append('|').append(det).append('\n');
         }
 
         strBuilder.setLength(0);
@@ -472,14 +480,14 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                   .append(s.activeProtocol).append('\0')                               // 1
                   .append(s.throttleReason == null ? "" : s.throttleReason).append('\0') // 2
                   .append(s.statusStr).append('\0')                                    // 3
-                  .append(s.techStr).append(" • ").append(s.healthStr).append('\0')    // 4
-                  .append(join(s.protocolBadges)).append('\0')                         // 5
+                  .append(s.techStr).append(" • Santé: ").append(s.healthStr).append('\0') // 4
+                  .append(joinPipe(s.protocolBadges)).append('\0')                     // 5 (pipe-delimited chips)
                   .append(s.pdProfiles.isEmpty() ? "" : ("PDO: " + join(s.pdProfiles))).append('\0') // 6
                   .append(tcpc).append('\0').append(buck).append('\0').append(pump).append('\0')     // 7..9
                   .append(fg).append('\0').append(soc).append('\0').append(wlcC).append('\0')        // 10..12
                   .append(chipsSb).append('\0')                                        // 13
                   .append(AdbBridge.ADB_COMMAND).append('\0')                          // 14
-                  .append(NativeCore.getArchBadge()).append(" • Pure ASM UI").append('\0'); // 15
+                  .append(NativeCore.getArchBadge()).append(" • Power Telemetry").append('\0'); // 15
 
         NativeCore.nativeUiUpdateTelemetry(telBuf, strBuilder.toString().getBytes(StandardCharsets.UTF_8));
     }
@@ -487,6 +495,12 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private static String join(List<String> l) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < l.size(); i++) { if (i > 0) sb.append(" • "); sb.append(l.get(i)); }
+        return sb.toString();
+    }
+
+    private static String joinPipe(List<String> l) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < l.size(); i++) { if (i > 0) sb.append('|'); sb.append(l.get(i)); }
         return sb.toString();
     }
 

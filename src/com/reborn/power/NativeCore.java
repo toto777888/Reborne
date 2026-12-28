@@ -80,6 +80,7 @@ public final class NativeCore {
     public static native int nativeComputeTelemetry(long[] in, long[] out);
 
     // Pure-ASM Native UI Engine (ANativeWindow RGBA_8888)
+    public static native void nativeUiSetFontAtlas(byte[] pixels, int pixelLen, int[] metrics, int[] ascents);
     public static native void nativeUiSetSurface(Surface surface, int scrW, int scrH, int topPx, int botPx);
     public static native void nativeUiSetPrefs(int flags, int overlayAlpha, int pollMs);
     public static native void nativeUiUpdateTelemetry(long[] tel48, byte[] strPack);
