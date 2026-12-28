@@ -957,7 +957,8 @@ render_tab1:
     add     w9, w24, w28
     asr     w9, w9, #1
     mov     w10, #1000
-    sdiv    x1, x9, x10
+    sdiv    w1, w9, w10
+    sxtw    x1, w1
     mov     w2, #0
     bl      fmt_int
     mov     w9, #'W'
@@ -979,7 +980,8 @@ render_tab1:
     bl      ui_fill_rect
     mov     x0, sp
     mov     w9, #1000
-    sdiv    x1, x28, x9
+    sdiv    w1, w28, w9
+    sxtw    x1, w1
     mov     w2, #0
     bl      fmt_int
     mov     w9, #'W'

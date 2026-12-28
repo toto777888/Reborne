@@ -3815,7 +3815,8 @@ render_tab0:
     add     w9, w26, w27
     asr     w9, w9, #1
     mov     w10, #1000
-    sdiv    x1, x9, x10
+    sdiv    w1, w9, w10
+    sxtw    x1, w1
     mov     w2, #0
     bl      fmt_int
     mov     w9, #'W'
@@ -3837,7 +3838,8 @@ render_tab0:
     bl      ui_fill_rect
     mov     x0, sp
     mov     w9, #1000
-    sdiv    x1, x27, x9
+    sdiv    w1, w27, w9
+    sxtw    x1, w1
     mov     w2, #0
     bl      fmt_int
     mov     w9, #'W'
@@ -3846,7 +3848,10 @@ render_tab0:
     mov     w0, #140
     add     w1, w20, #376
     mov     x2, sp
+    cmp     w27, #0
     ldr     w3, =C_DIM
+    ldr     w9, =C_COR
+    csel    w3, w9, w3, lt
     mov     w4, #4
     mov     w5, #2
     bl      ui_text
