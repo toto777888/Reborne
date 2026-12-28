@@ -736,7 +736,7 @@ render_tab1:
 .Lt1_m0_mm:
     cmp     w9, w26
     bge     .Lt1_m0_axis
-    mov     w10, #40
+    mov     w10, #48
     mul     w10, w9, w10
     add     x11, x27, w10, uxtw
     ldr     w12, [x11, #4]              // pIn
@@ -931,7 +931,7 @@ render_tab1:
     cmp     w9, w26
     bge     .Lt1_h_time
 
-    mov     w10, #40
+    mov     w10, #48
     sub     w11, w9, #1
     mul     w11, w11, w10
     add     x12, x27, w11, uxtw         // p0
@@ -982,7 +982,7 @@ render_tab1:
 .Lt1_m0_c1:
     // Recompute p0/p1 pointers after bl
     fmov    w9, s23
-    mov     w10, #40
+    mov     w10, #48
     sub     w11, w9, #1
     mul     w11, w11, w10
     add     x12, x27, w11, uxtw
@@ -1012,7 +1012,7 @@ render_tab1:
 
     // 2) System (Amber)
     fmov    w9, s23
-    mov     w10, #40
+    mov     w10, #48
     sub     w11, w9, #1
     mul     w11, w11, w10
     add     x12, x27, w11, uxtw
@@ -1040,7 +1040,7 @@ render_tab1:
 
     // 3) Battery signed (Emerald >= 0, Coral < 0)
     fmov    w9, s23
-    mov     w10, #40
+    mov     w10, #48
     sub     w11, w9, #1
     mul     w11, w11, w10
     add     x12, x27, w11, uxtw
@@ -1082,7 +1082,7 @@ render_tab1:
 .Lt1_m1_mm:
     cmp     w9, w26
     bge     .Lt1_m1_ax
-    mov     w10, #40
+    mov     w10, #48
     mul     w10, w9, w10
     add     x11, x27, w10, uxtw
     ldr     w12, [x11, #16]
@@ -1155,7 +1155,7 @@ render_tab1:
     fmov    w9, s23
     cmp     w9, w26
     bge     .Lt1_h_time
-    mov     w10, #40
+    mov     w10, #48
     mul     w10, w9, w10
     add     x11, x27, w10, uxtw
     ldr     w12, [x11, #0]
@@ -1178,7 +1178,7 @@ render_tab1:
     cmp     w14, #5
     bge     .Lt1_m1_next
     fmov    w9, s23
-    mov     w10, #40
+    mov     w10, #48
     mul     w10, w9, w10
     add     x11, x27, w10, uxtw
     add     w15, w14, #4
@@ -1263,7 +1263,7 @@ render_tab1:
     fmov    w9, s23
     cmp     w9, w26
     bge     .Lt1_h_time
-    mov     w10, #40
+    mov     w10, #48
     sub     w11, w9, #1
     mul     w11, w11, w10
     add     x12, x27, w11, uxtw
@@ -1294,11 +1294,9 @@ render_tab1:
     fmov    s24, w14
     fmov    s25, w15
 
-    // SOC (Emerald)
-    ldr     w14, [x12, #36]
-    ldr     w15, [x13, #36]
-    and     w16, w14, #0xFF
-    and     w17, w15, #0xFF
+    // SOC (Emerald, offset +36)
+    ldr     w16, [x12, #36]
+    ldr     w17, [x13, #36]
     mov     w10, #100
     sub     w16, w10, w16
     mov     w11, #348
@@ -1317,18 +1315,16 @@ render_tab1:
     mov     w5, #4
     bl      ui_line
 
-    // Temp (Coral, 15..55°C)
+    // Temp (Coral, 15..55°C, offset +40)
     fmov    w9, s23
-    mov     w10, #40
+    mov     w10, #48
     sub     w11, w9, #1
     mul     w11, w11, w10
     add     x12, x27, w11, uxtw
     mul     w11, w9, w10
     add     x13, x27, w11, uxtw
-    ldr     w14, [x12, #36]
-    ldr     w15, [x13, #36]
-    asr     w16, w14, #16
-    asr     w17, w15, #16
+    ldr     w16, [x12, #40]
+    ldr     w17, [x13, #40]
     mov     w10, #550
     sub     w16, w10, w16
     mov     w11, #348
@@ -2104,7 +2100,7 @@ render_settings_modal:
 .Ln4: .asciz "Bluetooth"
 .Ln5: .asciz "NFC"
 .Ln6: .asciz "GPS / Capteurs"
-.Ln7: .asciz "GPU / SoC / Autres"
+.Ln7: .asciz "GPU / SoC"
 
 .Ls1_sub_hdr:   .asciz "CONSO TEMPS RÉEL PAR COMPOSANT"
 .Ls1_pp:        .asciz "POWER PROFILE"

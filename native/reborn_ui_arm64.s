@@ -694,7 +694,7 @@ Java_com_reborn_power_NativeCore_nativeUiUpdateHistory:
 
     cbz     x20, .Luh_ret
     cbz     w4, .Luh_ret
-    mov     w9, #10
+    mov     w9, #12
     mul     w3, w4, w9
     adrp    x10, g_h_flat
     add     x10, x10, :lo12:g_h_flat
@@ -1838,17 +1838,18 @@ render_tab0:
 .Lt0_dw_bl2:
     bl      ui_flow_wire
 
-    // Bus right (540 -> 784) + drop to Pump (active when directPps)
-    tst     x23, #2048
-    cset    w9, ne
-    and     w9, w27, w9                 // pumpActive
-    fmov    s25, w9
+    // Bus right (540 -> 784) + drop to Pump (active when plugged && directPps: bits 0 & 11 = 2049)
+    mov     x10, #2049
+    and     x9, x23, x10
+    cmp     x9, x10
+    cset    w28, eq                     // w28 = pumpActive (re-read below after buck!)
+    str     w28, [sp, #248]             // safe stack slot across ui_flow_wire calls!
     mov     w0, #540
     add     w1, w20, #292
     mov     w2, #784
     add     w3, w20, #292
     ldr     w4, =C_VIO
-    fmov    w5, s25
+    ldr     w5, [sp, #248]
     cbnz    w5, .Lt0_dw_pr1
     ldr     w4, =C_DIM
     orr     w5, w5, #8
@@ -1859,12 +1860,17 @@ render_tab0:
     mov     w2, #784
     add     w3, w20, #328
     ldr     w4, =C_VIO
-    fmov    w5, s25
+    ldr     w5, [sp, #248]
     cbnz    w5, .Lt0_dw_pr2
     ldr     w4, =C_DIM
     orr     w5, w5, #8
 .Lt0_dw_pr2:
     bl      ui_flow_wire
+
+    // Recompute w28 = buckActive = plugged && !directPps
+    tst     x23, #2048
+    cset    w9, eq
+    and     w28, w27, w9
 
     // Middle Row Boxes (y+328, h=174): Left Buck (x=76, w=440) & Right Pump (x=564, w=440)
     mov     w0, #76
@@ -1963,7 +1969,7 @@ render_tab0:
     bl      ui_text
 
     // Right Pump Box (x=564, y+328, w=440, h=174, r=28)
-    fmov    w9, s25
+    ldr     w9, [sp, #248]
     mov     w0, #564
     add     w1, w20, #328
     mov     w2, #440
@@ -1980,7 +1986,8 @@ render_tab0:
     mov     w0, #784
     add     w1, w20, #344
     adr     x2, .Ls_pompe_21
-    fmov    w9, s25
+    ldr     w9, [sp, #248]
+    cmp     w9, #0
     ldr     w3, =C_VIO
     ldr     w10, =C_DIM
     csel    w3, w3, w10, ne
@@ -2000,7 +2007,8 @@ render_tab0:
 
     mov     w0, #784
     add     w1, w20, #414
-    fmov    w9, s25
+    ldr     w9, [sp, #248]
+    cmp     w9, #0
     adr     x2, .Ls_en_veille
     adr     x10, .Ls_actif_21
     csel    x2, x10, x2, ne
@@ -2051,7 +2059,8 @@ render_tab0:
     add     w1, w20, #502
     mov     w2, #784
     add     w3, w20, #612
-    fmov    w9, s25
+    ldr     w9, [sp, #248]
+    cmp     w9, #0
     ldr     w4, =C_VIO
     ldr     w10, =C_DIM
     csel    w4, w4, w10, ne
@@ -4040,7 +4049,7 @@ g_h_cnt:        .skip 4
 g_h_bytes:      .skip 4
 g_h_range:      .skip 4
 g_h_mode:       .skip 4
-g_h_flat:       .skip 9600
+g_h_flat:       .skip 11520             // 240 * 12 * 4 bytes
 
 g_c_flags:      .skip 4
 g_c_total:      .skip 4
