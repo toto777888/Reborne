@@ -34,8 +34,8 @@ public final class PowerCollector {
             "if [ \"$c\" = D ];then " +
             "for d in /sys/class/power_supply/*;do [ -e \"$d\" ]||continue;echo \"@CHIP:${d##*/}|$(readlink -f \"$d\" 2>/dev/null)|$(cat \"$d/device/name\" 2>/dev/null)|$(cat \"$d/device/modalias\" 2>/dev/null)\";done;" +
             "for b in i2c platform;do t=i2c;[ \"$b\" = platform ]&&t=plat;for drv in /sys/bus/$b/drivers/*;do [ -d \"$drv\" ]||continue;n=\"${drv##*/}\";" +
-            "case \"$n\" in *chg*|*charg*|*fgu*|*fuel*|*gauge*|*pmic*|*typec*|*tcpc*|*afc*|*wlc*|*wireless*|*pump*|*sgm415*|*bq25*|*bq24*|*bq27*|*sy697*|*upm6*|*eta69*|*fan540*|*rt94*|*rt975*|*rt171*|*hl70*|*hl71*|*mp27*|*sc85*|*sc898*|*ln800*|*nu21*|*nu16*|*pca946*|*max77*|*max17*|*s2mu*|*s2mp*|*s2mg*|*s2asl*|*s2miw*|*sm57*|*sm54*|*sm56*|*smb1*|*mt63*|*cw201*|*cw221*|*lc709*|*fusb30*|*ptn51*|*tusb32*|*husb31*|*wusb38*|*p941*|*p922*|*p938*|*stwlc*|*cps40*|*sc27xx-reg*|*sc27xx-pd*|*sc2730*|*cpudvfs*) " +
-            "for ch in \"$drv\"/*;do cn=\"${ch##*/}\";case \"$cn\" in bind|unbind|uevent|module) continue;;esac;[ \"$t\" = i2c ]&&case \"$cn\" in [0-9]*-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]);;*) continue;;esac;echo \"@DRV:$t|$n|$cn\";break;done;;esac;done;done;" +
+            "case \"$n\" in *chg*|*charg*|*fgu*|*fuel*|*gauge*|*pmic*|*typec*|*tcpc*|*afc*|*wlc*|*wireless*|*pump*|*sgm415*|*bq25*|*bq24*|*bq27*|*sy697*|*upm6*|*eta69*|*fan540*|*rt94*|*rt975*|*rt171*|*hl70*|*hl71*|*mp27*|*sc85*|*sc898*|*ln800*|*nu21*|*nu16*|*pca946*|*max77*|*max17*|*s2mu*|*s2mp*|*s2mg*|*s2asl*|*s2miw*|*sm57*|*sm54*|*sm56*|*smb1*|*mt63*|*cw201*|*cw221*|*lc709*|*fusb30*|*ptn51*|*tusb32*|*husb31*|*wusb38*|*p941*|*p922*|*p938*|*stwlc*|*cps40*|*sc27xx-reg*|*sc27xx-pd*|*sc2730*|*cpudvfs*|*ocp813*|*tps651*|*sm5109*|*rt4801*|*ktz886*|*lm369*|*lm362*|*fan535*|*syr82*|*syr83*) " +
+            "for ch in \"$drv\"/*;do cn=\"${ch##*/}\";case \"$cn\" in bind|unbind|uevent|module) continue;;esac;[ \"$t\" = i2c ]&&case \"$cn\" in [0-9]*-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]);;*) continue;;esac;echo \"@DRV:$t|$n|$cn|$(readlink -f \"$ch\" 2>/dev/null)\";break;done;;esac;done;done;" +
             "for p in /sys/devices/platform/*/*/*/usb_power_delivery/pd* /sys/class/usb_power_delivery/pd*;do [ -d \"$p\" ]||continue;echo \"@PD_REV:$(cat \"$p/revision\" 2>/dev/null)\";" +
             "for k in \"$p\"/source-capabilities/* \"$p\"/sink-capabilities/*;do [ -d \"$k\" ]||continue;echo \"@PD_CAP:${k##*/}|$(cat \"$k/voltage\" 2>/dev/null)|$(cat \"$k/maximum_current\" \"$k/operational_current\" 2>/dev/null|head -n1)\";done;done;" +
             "echo \"@SOC:$(getprop ro.soc.manufacturer) $(getprop ro.soc.model) $(getprop ro.board.platform)\";" +
@@ -116,7 +116,18 @@ public final class PowerCollector {
             "max172", "Maxim MAX172xx Fuel Gauge",
             "max170", "Maxim MAX170xx Fuel Gauge",
             "bq27", "TI BQ27xxx Fuel Gauge",
-            "gpio_afc", "Samsung AFC Fast Charge"
+            "gpio_afc", "Samsung AFC Fast Charge",
+            "ocp8137", "Orient-Chip OCP8137 Boost (Écran/LED)",
+            "ocp813", "Orient-Chip OCP813x Boost (Écran)",
+            "tps65132", "TI TPS65132 Bias (Écran)",
+            "sm5109", "Silicon Mitus SM5109 Bias (Écran)",
+            "rt4801", "Richtek RT4801 Bias (Écran)",
+            "ktz8866", "Kinetic KTZ8866 Boost (Rétroéclairage)",
+            "lm3697", "TI LM3697 Boost (Rétroéclairage)",
+            "lm3627", "TI LM3627x Boost (Écran/LED)",
+            "fan53555", "Fairchild FAN53555 Buck (CPU)",
+            "syr827", "Silergy SYR827 Buck (CPU)",
+            "syr837", "Silergy SYR837 Buck (CPU)"
     };
 
     private final Context appCtx;
@@ -1596,7 +1607,8 @@ public final class PowerCollector {
             } else if (line.startsWith("@DRV:")) {
                 String[] parts = line.substring(5).split("\\|", -1);
                 if (parts.length >= 3) {
-                    classifyBoundDriver(dedup, parts[0].trim(), parts[1].trim(), parts[2].trim());
+                    String rp = parts.length >= 4 ? parts[3].trim() : "";
+                    classifyBoundDriver(dedup, parts[0].trim(), parts[1].trim(), parts[2].trim(), rp);
                 }
             }
         }
@@ -1604,10 +1616,10 @@ public final class PowerCollector {
         // Also run direct bound-driver & SystemProperties scan (covers SELinux-blocked power_supply OEMs!)
         scanLocalBoundDrivers(dedup);
 
-        // Add SoC chip entry
+        // Add SoC chip entry with bus communication label
         String soc = buildSocModelName();
         dedup.put("soc", new TelemetrySnapshot.ChipInfo("SoC / Plateforme", soc,
-                Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")"));
+                Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ") • Bus SoC (AXI/APB)"));
 
         cachedChips.addAll(dedup.values());
     }
@@ -1645,7 +1657,8 @@ public final class PowerCollector {
         }
 
         String prettyModel = prettifyChipName(raw, psyName);
-        String detail = bus.isEmpty() ? raw : (raw + " • " + bus);
+        String comm = bus.isEmpty() ? inferCommBus(raw, realPath, "plat") : bus;
+        String detail = comm.isEmpty() ? raw : (raw + " • " + comm);
         if (!out.containsKey(key)) {
             out.put(key, new TelemetrySnapshot.ChipInfo(role, prettyModel, detail));
         }
@@ -1658,7 +1671,7 @@ public final class PowerCollector {
         dedup.put("soc", new TelemetrySnapshot.ChipInfo(
                 "SoC / Plateforme",
                 buildSocModelName(),
-                Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")"));
+                Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ") • Bus SoC (AXI/APB)"));
         cachedChips.addAll(dedup.values());
     }
 
@@ -1672,7 +1685,7 @@ public final class PowerCollector {
         String pmicId = getSysProp("ro.boot.pmic.chipid");
         if (!pmicId.isEmpty() && !hasRole(out, "PMIC Principal") && !hasRole(out, "PMIC Chargeur (Buck)")) {
             String pmName = pmicId.matches("\\d{4}") ? ("Unisoc SC" + pmicId + " PMIC") : ("PMIC " + pmicId);
-            out.put("pmic_prop", new TelemetrySnapshot.ChipInfo("PMIC Principal", pmName, "ro.boot.pmic.chipid = " + pmicId));
+            out.put("pmic_prop", new TelemetrySnapshot.ChipInfo("PMIC Principal", pmName, "ro.boot.pmic.chipid = " + pmicId + " • Bus SPI"));
         }
     }
 
@@ -1688,16 +1701,20 @@ public final class PowerCollector {
                 String cn = ch.getName();
                 if ("bind".equals(cn) || "unbind".equals(cn) || "uevent".equals(cn) || "module".equals(cn)) continue;
                 if (isI2c && !cn.matches("\\d+-[0-9a-fA-F]{4}")) continue;
-                classifyBoundDriver(out, busTag, dn, cn);
+                String rp = "";
+                try { rp = ch.getCanonicalPath(); } catch (Throwable ignored) {}
+                classifyBoundDriver(out, busTag, dn, cn, rp);
                 break;
             }
         }
     }
 
     private void classifyBoundDriver(Map<String, TelemetrySnapshot.ChipInfo> out,
-                                     String busTag, String drvName, String devName) {
+                                     String busTag, String drvName, String devName, String realPath) {
         String low = drvName.toLowerCase(Locale.US);
-        String bus = "i2c".equals(busTag) ? extractBusAddress(devName) : devName;
+        String bus = extractBusAddress(realPath != null && !realPath.isEmpty() ? realPath : devName);
+        if (bus.isEmpty() && "i2c".equals(busTag)) bus = extractBusAddress(devName);
+        String comm = !bus.isEmpty() ? bus : inferCommBus(drvName, realPath, busTag);
         String pmicId = getSysProp("ro.boot.pmic.chipid");
         String scTag = (!pmicId.isEmpty() && pmicId.matches("\\d{4}")) ? ("SC" + pmicId) : "SC27xx";
 
@@ -1708,13 +1725,13 @@ public final class PowerCollector {
                 || low.contains("mp273") || low.contains("sc898") || low.contains("max77759chrg")
                 || low.contains("mt6360") || low.contains("mt6375") || low.contains("s2mu") || low.contains("sm5714")) {
             role = "PMIC Chargeur (Buck)";
-            key = "chg_" + bus;
+            key = "chg_" + comm;
             model = prettifyChipName(drvName, "");
         } else if (low.contains("pca946") || low.contains("bq259") || low.contains("sc855") || low.contains("sc856")
                 || low.contains("sc857") || low.contains("ln800") || low.contains("nu210") || low.contains("rt975")
                 || low.contains("hl713") || low.contains("upm672") || low.contains("smb139") || low.contains("s2asl")) {
             role = "Chargeur Direct / PPS";
-            key = "cp_" + bus;
+            key = "cp_" + comm;
             model = prettifyChipName(drvName, "");
         } else if (low.contains("sc27xx-fgu")) {
             role = "Fuel Gauge (Jauge)";
@@ -1724,7 +1741,7 @@ public final class PowerCollector {
                 || low.contains("cw201") || low.contains("cw221") || low.contains("lc709") || low.contains("stc31")
                 || low.contains("sm560") || low.contains("s2mg") || low.contains("mtk-gauge")) {
             role = "Fuel Gauge (Jauge)";
-            key = "fg_" + bus;
+            key = "fg_" + comm;
             model = prettifyChipName(drvName, "fg");
         } else if (low.contains("sc27xx-typec-pd") || low.contains("sc27xx-typec")) {
             role = "Contrôleur USB-C / PD";
@@ -1733,12 +1750,12 @@ public final class PowerCollector {
         } else if (low.contains("tcpc") || low.contains("fusb30") || low.contains("rt171") || low.contains("ptn51")
                 || low.contains("tusb32") || low.contains("husb31") || low.contains("wusb38")) {
             role = "Contrôleur USB-C / PD";
-            key = "tcpc_" + bus;
+            key = "tcpc_" + comm;
             model = prettifyChipName(drvName, "tcpc");
         } else if (low.contains("p941") || low.contains("p922") || low.contains("p938") || low.contains("stwlc")
                 || low.contains("cps40") || low.contains("nu16") || low.contains("mt572") || low.contains("s2miw")) {
             role = "Chargeur Sans-Fil (WLC)";
-            key = "wlc_" + bus;
+            key = "wlc_" + comm;
             model = prettifyChipName(drvName, "wireless");
         } else if (low.contains("gpio_afc") || low.contains("sc2730-fast-charger")) {
             role = "Charge Rapide (AFC)";
@@ -1748,17 +1765,23 @@ public final class PowerCollector {
             role = "PMIC Principal";
             key = "pmic_sc27";
             model = "Unisoc " + scTag + " PMIC";
-        } else if (low.contains("cpudvfs") && low.contains("dcdc")) {
+        } else if ((low.contains("cpudvfs") && low.contains("dcdc")) || low.contains("fan535")
+                || low.contains("syr82") || low.contains("syr83")) {
             role = "Régulateur CPU (Buck)";
-            key = "dvfs_" + bus;
-            model = "Buck DC-DC CPU (DVFS)";
+            key = "dvfs_" + comm;
+            model = low.contains("cpudvfs") ? "Buck DC-DC CPU (DVFS)" : prettifyChipName(drvName, "");
+        } else if (low.contains("ocp813") || low.contains("tps651") || low.contains("sm5109")
+                || low.contains("rt4801") || low.contains("ktz886") || low.contains("lm369") || low.contains("lm362")) {
+            role = "Convertisseur Boost (Écran)";
+            key = "disp_" + comm;
+            model = prettifyChipName(drvName, "");
         } else {
             return;
         }
 
         // Skip duplicate role if already discovered via /sys/class/power_supply with richer info
         if (hasRole(out, role) && !out.containsKey(key)) return;
-        String detail = bus.isEmpty() ? drvName : (drvName + " • " + bus);
+        String detail = comm.isEmpty() ? drvName : (drvName + " • " + comm);
         out.put(key, new TelemetrySnapshot.ChipInfo(role, model, detail));
     }
 
@@ -1890,7 +1913,7 @@ public final class PowerCollector {
     }
 
     private static String extractBusAddress(String path) {
-        if (path == null) return "";
+        if (path == null || path.isEmpty()) return "";
         String[] segs = path.split("/");
         for (String seg : segs) {
             if (seg.matches("\\d+-[0-9a-fA-F]{4}")) {
@@ -1901,7 +1924,37 @@ public final class PowerCollector {
                 return "I2C-" + bus + " @ 0x" + addr.toUpperCase(Locale.US);
             }
         }
+        for (String seg : segs) {
+            if (seg.matches("spi\\d+\\.\\d+")) {
+                return "SPI-" + seg.substring(3);
+            }
+        }
+        String low = path.toLowerCase(Locale.US);
+        if (low.contains("spmi")) {
+            for (String seg : segs) {
+                if (seg.matches("\\d+-[0-9a-fA-F]{2}")) {
+                    return "SPMI " + seg.toUpperCase(Locale.US);
+                }
+            }
+            return "Bus SPMI";
+        }
+        if (low.contains("pmic_wrap") || low.contains("pmif")) return "Bus PMIF / SPI";
+        if (low.contains("acpm")) return "Bus ACPM (IPC)";
+        if (low.contains("hsi2c") || low.contains(".i2c")) return "Bus I2C";
+        if (low.contains(".spi")) return "Bus SPI";
         return "";
+    }
+
+    private static String inferCommBus(String drvName, String realPath, String busTag) {
+        String low = (drvName == null ? "" : drvName.toLowerCase(Locale.US));
+        String rp = (realPath == null ? "" : realPath.toLowerCase(Locale.US));
+        if (low.contains("gpio") || low.equals("afc") || rp.endsWith("/afc")) return "GPIO (D+/D−)";
+        if (low.contains("sc27") || rp.contains("spi")) return "Bus SPI";
+        if (low.contains("pm8") || low.contains("smb") || rp.contains("spmi")) return "Bus SPMI";
+        if (low.contains("mt63") || rp.contains("pmif")) return "Bus PMIF / SPI";
+        if ("i2c".equals(busTag)) return "Bus I2C";
+        if (rp.contains("platform/")) return "Bus Platform (MMIO)";
+        return "Bus Interne";
     }
 
     private static String extractCompatible(String modalias) {

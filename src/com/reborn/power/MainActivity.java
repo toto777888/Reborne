@@ -51,7 +51,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private volatile boolean active, surfaceReady, pendingElevReset, hasFlow;
     private volatile boolean vsyncScheduled, vsyncDirty, flinging, renderBusy;
     private volatile int pollGen, activeTab, histRangeIdx, histMode, topInsetPx, botInsetPx;
-    private boolean amoled, flowDetailed, showSettings, pendingOverlay;
+    private boolean amoled, flowDetailed, flowFullHw, showSettings, pendingOverlay;
     private int overlayAlpha = 90;
     private long cachedPollMs = 1000L, lastWidgetMs, lastHistMs, lastAnimMs;
     private int phaseMilli = 0;
@@ -62,6 +62,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         super.onCreate(savedInstanceState);
         amoled = RebornPrefs.isAmoled(this);
         flowDetailed = RebornPrefs.isFlowDetailed(this);
+        flowFullHw = RebornPrefs.isFlowFullHw(this);
         overlayAlpha = RebornPrefs.getOverlayAlpha(this);
         cachedPollMs = RebornPrefs.getPollIntervalMs(this);
         mainH = new Handler(Looper.getMainLooper());
@@ -135,7 +136,8 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 | (shizVis ? 32 : 0)
                 | (ShizukuBridge.isBinderAlive() ? 64 : 0)
                 | (showSettings ? 128 : 0)
-                | (activeTab == 1 ? 256 : 0);
+                | (activeTab == 1 ? 256 : 0)
+                | (flowFullHw ? 512 : 0);
         NativeCore.nativeUiSetPrefs(flags, overlayAlpha, (int) cachedPollMs);
     }
 
@@ -333,6 +335,16 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 flinging = true;
                 scheduleVsync();
                 break;
+            case 29:
+                flowFullHw = !flowFullHw;
+                RebornPrefs.setFlowFullHw(this, flowFullHw);
+                if (flowFullHw && !flowDetailed) {
+                    flowDetailed = true;
+                    RebornPrefs.setFlowDetailed(this, true);
+                }
+                pushPrefs();
+                requestRender();
+                break;
             case 27:
                 flinging = false;
                 showSettings = !showSettings;
@@ -510,19 +522,21 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         telBuf[46] = Float.isNaN(s.tempQiC) ? -9999 : Math.round(s.tempQiC * 10f);
         telBuf[47] = Float.isNaN(s.tempSkinC) ? -9999 : Math.round(s.tempSkinC * 10f);
 
-        String tcpc = "USB-C", chgBuck = "", mainPmic = "", cpuBuck = "", pump = "Aucune", fg = "Fuel Gauge", soc = "SoC", wlcC = "Bobine Qi", fastIc = "";
-        boolean hasPump = false;
+        String tcpc = "USB-C", chgBuck = "", mainPmic = "", cpuBuck = "", dispBoost = "", pump = "Aucune", fg = "Fuel Gauge", soc = "SoC", wlcC = "Bobine Qi", fastIc = "";
+        boolean hasPump = false, hasWlc = false;
         StringBuilder chipsSb = new StringBuilder();
         for (TelemetrySnapshot.ChipInfo c : s.chips) {
             String rl = c.role.toLowerCase(Locale.US);
             String m = c.model.replace("Maxim ", "").replace("Renesas / IDT ", "IDT ").replace("NXP ", "")
-                    .replace("SG Micro ", "").replace("Unisoc ", "");
+                    .replace("SG Micro ", "").replace("Unisoc ", "").replace("Orient-Chip ", "")
+                    .replace(" (Adaptive Fast Charge)", "");
             if (rl.contains("usb-c") || rl.contains("tcpc")) tcpc = m;
             else if (rl.contains("direct") || rl.contains("pps")) { pump = m; hasPump = true; }
-            else if (rl.contains("sans-fil") || rl.contains("wlc")) wlcC = m;
+            else if (rl.contains("sans-fil") || rl.contains("wlc")) { wlcC = m; hasWlc = true; }
             else if (rl.contains("chargeur") && rl.contains("buck")) chgBuck = m;
             else if (rl.contains("pmic principal")) mainPmic = m;
             else if (rl.contains("régulateur cpu")) cpuBuck = m;
+            else if (rl.contains("boost") || rl.contains("écran")) dispBoost = m;
             else if (rl.contains("rapide") || rl.contains("afc")) fastIc = m;
             else if (rl.contains("fuel") || rl.contains("jauge")) fg = m;
             else if (rl.contains("soc")) soc = m;
@@ -535,6 +549,8 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 tmp = Fmt.f1(s.tempPumpC) + "°C"; tmpDeci = Math.round(s.tempPumpC * 10f);
             } else if ((rl.contains("sans-fil") || rl.contains("wlc")) && !Float.isNaN(s.tempQiC)) {
                 tmp = Fmt.f1(s.tempQiC) + "°C"; tmpDeci = Math.round(s.tempQiC * 10f);
+            } else if ((rl.contains("boost") || rl.contains("écran")) && !Float.isNaN(s.tempDispC)) {
+                tmp = Fmt.f1(s.tempDispC) + "°C"; tmpDeci = Math.round(s.tempDispC * 10f);
             } else if (rl.contains("fuel") || rl.contains("jauge")) {
                 if (s.tempDeciC != 0) { tmp = Fmt.d1(s.tempDeciC) + "°C"; tmpDeci = s.tempDeciC; }
             } else if (rl.contains("soc") || rl.contains("plateforme")) {
@@ -550,10 +566,13 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                    .append('|').append(tmp).append('|').append(tmpDeci).append('\n');
         }
         String buck = !chgBuck.isEmpty() ? chgBuck : (!mainPmic.isEmpty() ? mainPmic : "PMIC Buck");
-        String pmicSys = (!chgBuck.isEmpty() && !mainPmic.isEmpty()) ? mainPmic : cpuBuck;
+        String pmicSys = (!chgBuck.isEmpty() && !mainPmic.isEmpty()) ? mainPmic : "";
         if (hasPump) telBuf[0] |= 262144L;
         if (!pmicSys.isEmpty()) telBuf[0] |= 524288L;
         if (!fastIc.isEmpty()) telBuf[0] |= 1048576L;
+        if (!cpuBuck.isEmpty()) telBuf[0] |= 2097152L;
+        if (!dispBoost.isEmpty()) telBuf[0] |= 4194304L;
+        if (hasWlc || wlc) telBuf[0] |= 8388608L;
 
         StringBuilder chassisSb = new StringBuilder();
         if (!Float.isNaN(s.tempSkinC) || !Float.isNaN(s.tempDispC)) {
@@ -580,7 +599,9 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                   .append(NativeCore.getArchBadge()).append(" • Power Telemetry").append('\0') // 15
                   .append(chassisSb).append('\0')                                      // 16
                   .append(pmicSys).append('\0')                                        // 17
-                  .append(fastIc).append('\0');                                        // 18
+                  .append(cpuBuck).append('\0')                                        // 18
+                  .append(dispBoost).append('\0')                                      // 19
+                  .append(fastIc).append('\0');                                        // 20
 
         NativeCore.nativeUiUpdateTelemetry(telBuf, strBuilder.toString().getBytes(StandardCharsets.UTF_8));
     }

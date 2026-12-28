@@ -44,6 +44,9 @@ public final class RebornPrefs {
     public static boolean isFlowDetailed(Context ctx) { return sp(ctx).getBoolean("flow_detailed", false); }
     public static void setFlowDetailed(Context ctx, boolean v) { sp(ctx).edit().putBoolean("flow_detailed", v).apply(); }
 
+    public static boolean isFlowFullHw(Context ctx) { return sp(ctx).getBoolean("flow_full_hw", false); }
+    public static void setFlowFullHw(Context ctx, boolean v) { sp(ctx).edit().putBoolean("flow_full_hw", v).apply(); }
+
     public static float getCalibBaseMw(Context ctx) { return sp(ctx).getFloat("cal_base_mw", 550f); }
     public static float getCalibScreenMw(Context ctx) { return sp(ctx).getFloat("cal_screen_mw", 950f); }
     public static int getCalibCount(Context ctx) { return sp(ctx).getInt("cal_count", 0); }

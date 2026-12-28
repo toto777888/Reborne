@@ -285,7 +285,10 @@ public final class AdbServer {
                 String cn = ch.getName();
                 if ("bind".equals(cn) || "unbind".equals(cn) || "uevent".equals(cn) || "module".equals(cn)) continue;
                 if (isI2c && !cn.matches("\\d+-[0-9a-fA-F]{4}")) continue;
-                sb.append("@DRV:").append(busTag).append('|').append(dn).append('|').append(cn).append('\n');
+                String real = "";
+                try { real = ch.getCanonicalPath(); } catch (Throwable ignored) {}
+                sb.append("@DRV:").append(busTag).append('|').append(dn).append('|').append(cn)
+                        .append('|').append(real).append('\n');
                 break;
             }
         }
@@ -307,7 +310,11 @@ public final class AdbServer {
                 || low.contains("fusb30") || low.contains("ptn51") || low.contains("tusb32") || low.contains("husb31")
                 || low.contains("wusb38") || low.contains("p941") || low.contains("p922") || low.contains("p938")
                 || low.contains("stwlc") || low.contains("cps40") || low.contains("sc27xx-reg")
-                || low.contains("sc27xx-pd") || low.contains("sc2730") || low.contains("cpudvfs");
+                || low.contains("sc27xx-pd") || low.contains("sc2730") || low.contains("cpudvfs")
+                || low.contains("ocp813") || low.contains("tps651") || low.contains("sm5109")
+                || low.contains("rt4801") || low.contains("ktz886") || low.contains("lm369")
+                || low.contains("lm362") || low.contains("fan535") || low.contains("syr82")
+                || low.contains("syr83") || low.contains("qcom_rpmh") || low.contains("mt6359");
     }
 
     private static String resolveDtChipFromPath(String path) {

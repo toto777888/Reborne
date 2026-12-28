@@ -2199,13 +2199,13 @@ render_settings_modal:
     ldr     w21, [x9, :lo12:g_prefs_flags]
     adrp    x9, g_top_in
     ldr     w20, [x9, :lo12:g_top_in]
-    add     w20, w20, #120              // modalY
+    add     w20, w20, #64               // modalY
 
-    // Modal card (x=54, w=972, h=1196, r=42)
+    // Modal card (x=54, w=972, h=1284, r=42)
     mov     w0, #54
     mov     w1, w20
     mov     w2, #972
-    mov     w3, #1196
+    mov     w3, #1284
     mov     w4, #42
     tst     w21, #1
     ldr     w5, =C_CARD_DARK
@@ -2216,7 +2216,7 @@ render_settings_modal:
 
     // Title + Close pill
     mov     w0, #96
-    add     w1, w20, #40
+    add     w1, w20, #38
     adr     x2, .Lsm_title
     ldr     w3, =C_TXT
     mov     w4, #1
@@ -2224,7 +2224,7 @@ render_settings_modal:
     bl      ui_text
 
     mov     w0, #912
-    add     w1, w20, #34
+    add     w1, w20, #32
     mov     w2, #72
     mov     w3, #62
     adr     x4, .Lsm_x
@@ -2234,7 +2234,7 @@ render_settings_modal:
 
     // Divider line
     mov     w0, #96
-    add     w1, w20, #118
+    add     w1, w20, #112
     mov     w2, #888
     mov     w3, #2
     ldr     w4, =C_BRD_DARK
@@ -2242,53 +2242,76 @@ render_settings_modal:
 
     // Row 1: Thème AMOLED pur (#000000)
     mov     w0, #96
-    add     w1, w20, #152
+    add     w1, w20, #142
     adr     x2, .Lsm_amoled
     ldr     w3, =C_TXT
     mov     w4, #2
     mov     w5, #0
     bl      ui_text
     mov     w0, #96
-    add     w1, w20, #198
+    add     w1, w20, #186
     adr     x2, .Lsm_amoled_s
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
     bl      ui_text
     mov     w0, #876
-    add     w1, w20, #160
+    add     w1, w20, #150
     tst     w21, #1
     cset    w2, ne
     ldr     w3, =C_CYAN
     mov     w4, #16
     bl      draw_toggle_switch
 
-    // Row 2: Overlay flottant
+    // Row 2: Schéma matériel complet (toutes les puces du PCB, y compris en veille)
     mov     w0, #96
-    add     w1, w20, #276
+    add     w1, w20, #256
+    adr     x2, .Lsm_fullhw
+    ldr     w3, =C_TXT
+    mov     w4, #2
+    mov     w5, #0
+    bl      ui_text
+    mov     w0, #96
+    add     w1, w20, #300
+    adr     x2, .Lsm_fullhw_s
+    ldr     w3, =C_DIM
+    mov     w4, #4
+    mov     w5, #0
+    bl      ui_text
+    mov     w0, #876
+    add     w1, w20, #264
+    tst     w21, #512
+    cset    w2, ne
+    ldr     w3, =C_EMR
+    mov     w4, #29
+    bl      draw_toggle_switch
+
+    // Row 3: Overlay flottant
+    mov     w0, #96
+    add     w1, w20, #370
     adr     x2, .Lsm_overlay
     ldr     w3, =C_TXT
     mov     w4, #2
     mov     w5, #0
     bl      ui_text
     mov     w0, #96
-    add     w1, w20, #322
+    add     w1, w20, #414
     adr     x2, .Lsm_overlay_s
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
     bl      ui_text
     mov     w0, #876
-    add     w1, w20, #284
+    add     w1, w20, #378
     tst     w21, #8
     cset    w2, ne
     ldr     w3, =C_CYAN
     mov     w4, #17
     bl      draw_toggle_switch
 
-    // Row 3: Opacité de l'overlay (Slider 20..100%)
+    // Row 4: Opacité de l'overlay (Slider 20..100%)
     mov     w0, #96
-    add     w1, w20, #402
+    add     w1, w20, #488
     adr     x2, .Lsm_opacity
     ldr     w3, =C_TXT
     mov     w4, #2
@@ -2305,16 +2328,16 @@ render_settings_modal:
     strb    w9, [x0], #1
     strb    wzr, [x0]
     mov     w0, #984
-    add     w1, w20, #402
+    add     w1, w20, #488
     mov     x2, sp
     ldr     w3, =C_CYAN
     mov     w4, #2
     mov     w5, #2
     bl      ui_text
 
-    // Slider track (x=96, y+468, w=888, h=14, r=7)
+    // Slider track (x=96, y+552, w=888, h=14, r=7)
     mov     w0, #96
-    add     w1, w20, #468
+    add     w1, w20, #552
     mov     w2, #888
     mov     w3, #14
     mov     w4, #7
@@ -2336,7 +2359,7 @@ render_settings_modal:
     cmp     w23, #14
     blt     .Lsm_knob
     mov     w0, #96
-    add     w1, w20, #468
+    add     w1, w20, #552
     mov     w2, w23
     mov     w3, #14
     mov     w4, #7
@@ -2345,45 +2368,45 @@ render_settings_modal:
     bl      ui_rrect
 .Lsm_knob:
     add     w0, w23, #96
-    add     w1, w20, #475
+    add     w1, w20, #559
     mov     w2, #22
     ldr     w3, =C_CYAN
     bl      ui_glow_ball
 
     // Slider hit-box (action 100)
     mov     w0, #96
-    add     w1, w20, #436
+    add     w1, w20, #520
     mov     w2, #888
     mov     w3, #80
     mov     w4, #100
     bl      ui_hit_add
 
-    // Row 4: Notification permanente
+    // Row 5: Notification permanente
     mov     w0, #96
-    add     w1, w20, #540
+    add     w1, w20, #620
     adr     x2, .Lsm_notif
     ldr     w3, =C_TXT
     mov     w4, #2
     mov     w5, #0
     bl      ui_text
     mov     w0, #96
-    add     w1, w20, #586
+    add     w1, w20, #664
     adr     x2, .Lsm_notif_s
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
     bl      ui_text
     mov     w0, #876
-    add     w1, w20, #548
+    add     w1, w20, #628
     tst     w21, #4
     cset    w2, ne
     ldr     w3, =C_EMR
     mov     w4, #18
     bl      draw_toggle_switch
 
-    // Row 5: Fréquence de rafraîchissement
+    // Row 6: Fréquence de rafraîchissement
     mov     w0, #96
-    add     w1, w20, #666
+    add     w1, w20, #742
     adr     x2, .Lsm_rate
     ldr     w3, =C_TXT
     mov     w4, #2
@@ -2394,7 +2417,7 @@ render_settings_modal:
     ldr     w22, [x9, :lo12:g_poll_ms]
 
     mov     w0, #96
-    add     w1, w20, #720
+    add     w1, w20, #794
     mov     w2, #280
     mov     w3, #62
     adr     x4, .Lsm_05s
@@ -2406,7 +2429,7 @@ render_settings_modal:
     bl      ui_pill
 
     mov     w0, #400
-    add     w1, w20, #720
+    add     w1, w20, #794
     mov     w2, #280
     mov     w3, #62
     adr     x4, .Lsm_10s
@@ -2423,7 +2446,7 @@ render_settings_modal:
     bl      ui_pill
 
     mov     w0, #704
-    add     w1, w20, #720
+    add     w1, w20, #794
     mov     w2, #280
     mov     w3, #62
     adr     x4, .Lsm_20s
@@ -2434,9 +2457,9 @@ render_settings_modal:
     mov     w6, #21
     bl      ui_pill
 
-    // Row 6: Mode ADB sans Shizuku
+    // Row 7: Mode ADB sans Shizuku
     mov     w0, #96
-    add     w1, w20, #822
+    add     w1, w20, #896
     adr     x2, .Lsm_adb_hdr
     ldr     w3, =C_EMR
     mov     w4, #2
@@ -2444,7 +2467,7 @@ render_settings_modal:
     bl      ui_text
 
     mov     w0, #96
-    add     w1, w20, #874
+    add     w1, w20, #946
     mov     w2, #888
     mov     w3, #66
     adr     x4, .Lsm_adb_btn
@@ -2452,9 +2475,9 @@ render_settings_modal:
     mov     w6, #22
     bl      ui_pill
 
-    // Row 7: Widgets & Historique
+    // Row 8: Widgets & Historique
     mov     w0, #96
-    add     w1, w20, #982
+    add     w1, w20, #1052
     adr     x2, .Lsm_wid_hdr
     ldr     w3, =C_SUB
     mov     w4, #2
@@ -2462,7 +2485,7 @@ render_settings_modal:
     bl      ui_text
 
     mov     w0, #96
-    add     w1, w20, #1036
+    add     w1, w20, #1104
     mov     w2, #280
     mov     w3, #66
     adr     x4, .Lsm_w21
@@ -2471,7 +2494,7 @@ render_settings_modal:
     bl      ui_pill
 
     mov     w0, #400
-    add     w1, w20, #1036
+    add     w1, w20, #1104
     mov     w2, #280
     mov     w3, #66
     adr     x4, .Lsm_w41
@@ -2480,7 +2503,7 @@ render_settings_modal:
     bl      ui_pill
 
     mov     w0, #704
-    add     w1, w20, #1036
+    add     w1, w20, #1104
     mov     w2, #280
     mov     w3, #66
     adr     x4, .Lsm_clr
@@ -2574,6 +2597,8 @@ render_settings_modal:
 .Lsm_x:         .asciz "×"
 .Lsm_amoled:    .asciz "Thème AMOLED pur (#000000)"
 .Lsm_amoled_s:  .asciz "Fond noir pur économie OLED"
+.Lsm_fullhw:    .asciz "Schéma matériel complet"
+.Lsm_fullhw_s:  .asciz "Affiche toutes les puces du PCB (y compris en veille)"
 .Lsm_overlay:   .asciz "Overlay flottant temps réel"
 .Lsm_overlay_s: .asciz "Pilule puissance par-dessus vos applis"
 .Lsm_opacity:   .asciz "Opacité de l'overlay"
