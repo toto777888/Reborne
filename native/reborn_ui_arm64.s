@@ -4803,9 +4803,6 @@ render_tab0:
     adr     x1, .Ls_sp_mah
     bl      fmt_str
 .Lt0_bs_cyc:
-    ldr     x9, [x22, #240]             // cycleCount
-    cmp     x9, #0
-    blt     .Lt0_bs_dr
     mov     x10, sp
     cmp     x0, x10
     beq     .Lt0_bs_cgo
@@ -4814,9 +4811,16 @@ render_tab0:
 .Lt0_bs_cgo:
     adr     x1, .Ls_cycles_sp
     bl      fmt_str
-    ldr     x1, [x22, #240]
+    ldr     x9, [x22, #240]             // cycleCount
+    cmp     x9, #0
+    blt     .Lt0_bs_cnd
+    mov     x1, x9
     mov     w2, #0
     bl      fmt_int
+    b       .Lt0_bs_dr
+.Lt0_bs_cnd:
+    adr     x1, .Ls_nd
+    bl      fmt_str
 .Lt0_bs_dr:
     mov     w0, #72
     add     w1, w28, #58
@@ -4996,6 +5000,7 @@ render_tab0:
 .Ls_mah_sante:  .asciz " mAh (Santé "
 .Ls_sp_mah:     .asciz " mAh"
 .Ls_cycles_sp:  .asciz "Cycles : "
+.Ls_nd:         .asciz "N/D"
 
 // ============================================================================
 // Shared .bss State (hidden for internal PC-relative access across .o files)

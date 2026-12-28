@@ -320,13 +320,18 @@ public final class PowerCollector {
             String tech = intent.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY);
             if (tech != null && !tech.isEmpty()) snap.techStr = tech;
 
-            // Hidden/standard negotiated max extras & Android 14+ cycle count
+            // Hidden/standard negotiated max extras & Android 14-17 battery health extras
             int maxChgV = intent.getIntExtra("max_charging_voltage", 0);
             int maxChgI = intent.getIntExtra("max_charging_current", 0);
             if (maxChgV > 0) snap.vInMaxUv = maxChgV > 100000 ? maxChgV : maxChgV * 1000L;
             if (maxChgI > 0) snap.iInMaxUa = maxChgI > 50000 ? maxChgI : maxChgI * 1000L;
+            // Android 14-17 Health HAL reports 0 when kernel fuel gauge has no cycle_count node; only accept > 0 here (sysfs still overrides).
             int cycExtra = intent.getIntExtra("android.os.extra.CYCLE_COUNT", -1);
-            if (cycExtra >= 0) snap.cycleCount = cycExtra;
+            if (cycExtra > 0) snap.cycleCount = cycExtra;
+            int maxCapUah = intent.getIntExtra("android.os.extra.MAXIMUM_CAPACITY", 0);
+            int desCapUah = intent.getIntExtra("android.os.extra.DESIGN_CAPACITY", 0);
+            if (maxCapUah > 100_000) snap.chargeFullUah = maxCapUah;
+            if (desCapUah > 100_000) snap.chargeDesignUah = desCapUah;
         }
 
         if (batteryManager != null) {
@@ -562,6 +567,16 @@ public final class PowerCollector {
         // Fallback protocols if sysfs didn't populate them
         if (snap.protocolBadges.isEmpty()) {
             populateFallbackProtocols(snap);
+        }
+
+        // If no live VBUS and power clearly exceeds 5V/2A (10W) on AC, refine nominal HV VBUS (~9V) for realistic current
+        if (!snap.hasLiveVbus && snap.plugged && snap.vInMaxUv <= 0
+                && (snap.pluggedType & BatteryManager.BATTERY_PLUGGED_AC) != 0
+                && (snap.pInMw >= 11_000L || snap.pBatMw >= 9_500L)) {
+            snap.vInUv = 9_000_000L;
+            if (snap.pInMw > 0) {
+                snap.iInUa = (snap.pInMw * 1_000_000L) / (snap.vInUv / 1000L);
+            }
         }
 
         // Attach discovered chips (and update battery summary chip)
@@ -1403,12 +1418,22 @@ public final class PowerCollector {
             snap.activeProtocol = "USB SDP (Port PC)";
             snap.protocolBadges.add("USB Data/SDP");
         } else if ((snap.pluggedType & BatteryManager.BATTERY_PLUGGED_AC) != 0) {
-            if (snap.vInMaxUv >= 8_500_000L) {
-                snap.activeProtocol = "Charge Rapide HV (PD / QC)";
-                snap.protocolBadges.add("Haute Tension");
+            boolean hasAfc = false;
+            for (TelemetrySnapshot.ChipInfo c : cachedChips) {
+                String m = (c.role + " " + c.model).toLowerCase(Locale.US);
+                if (m.contains("afc") || m.contains("fast charge")) { hasAfc = true; break; }
+            }
+            boolean hvFast = snap.vInMaxUv >= 8_500_000L
+                    || snap.pInMw >= 11_000L
+                    || snap.pBatMw >= 9_500L;
+            if (hvFast) {
+                snap.activeProtocol = hasAfc ? "Charge Rapide (Samsung AFC / HV)" : "Charge Rapide HV (PD / QC)";
+                snap.protocolBadges.add("Charge Rapide");
+                snap.protocolBadges.add(hasAfc ? "AFC / HV ~9V" : "Haute Tension");
             } else {
-                snap.activeProtocol = "Adaptateur Secteur (DCP / PD 5V)";
+                snap.activeProtocol = "Adaptateur Secteur (DCP / 5V)";
                 snap.protocolBadges.add("Secteur AC");
+                if (hasAfc) snap.protocolBadges.add("AFC supporté");
             }
         } else {
             snap.activeProtocol = "Chargeur Connecté";
