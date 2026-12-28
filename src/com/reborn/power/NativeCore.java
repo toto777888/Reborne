@@ -88,4 +88,5 @@ public final class NativeCore {
     public static native void nativeUiUpdateConso(int flags, int totalDeciMah, int subCnt, int appCnt, int[] vals, byte[] labels);
     public static native void nativeUiRender(int phaseMilli);
     public static native int nativeUiTouch(int action, int rawX, int rawY);
+    public static native int nativeUiTickFling();
 }

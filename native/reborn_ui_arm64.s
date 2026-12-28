@@ -350,15 +350,16 @@ ui_flow_wire:
     ucvtf   s0, w9
     fsqrt   s0, s0
     fcvtns  w9, s0
-    cmp     w9, #20
+    cmp     w9, #18
     blt     .Lfw_done
-    mov     w10, #90
+    mov     w10, #72
+    add     w9, w9, #36
     udiv    w26, w9, w10
     cmp     w26, #1
     mov     w10, #1
     csel    w26, w10, w26, lt
-    cmp     w26, #4
-    mov     w10, #4
+    cmp     w26, #5
+    mov     w10, #5
     csel    w26, w10, w26, gt
 
     adrp    x9, g_phase_milli
@@ -392,6 +393,24 @@ ui_flow_wire:
     beq     .Lfw_teval
     fsub    s0, s1, s0
 .Lfw_teval:
+    // Smooth edgeAlpha(t): ramp 0..255 on [0..0.16] and [0.84..1.0] so orbs never pop!
+    fmov    s12, s0                     // edge = min(t, 1-t)
+    fsub    s13, s1, s0
+    fcmp    s13, s12
+    fcsel   s12, s13, s12, lt
+    ldr     s13, .Lf_016
+    fcmp    s12, s13
+    bge     .Lfw_ea_full
+    fdiv    s12, s12, s13
+    ldr     s13, .Lf_255_u
+    fmul    s12, s12, s13
+    fcvtns  w14, s12
+    b       .Lfw_ea_ok
+.Lfw_ea_full:
+    mov     w14, #255
+.Lfw_ea_ok:
+    fmov    s28, w14                    // save edgeAlpha
+
     tst     w25, #4
     bne     .Lfw_pbez
     fsub    s2, s22, s20
@@ -424,9 +443,10 @@ ui_flow_wire:
     fcvtns  w1, s10
 
 .Lfw_pdraw:
-    mov     w2, #8                      // glowing orb core radius 8px (halo 20px)
+    mov     w2, #7
     mov     w3, w24
-    bl      ui_glow_ball
+    fmov    w4, s28
+    bl      ui_glow_ball_alpha
 
     add     w27, w27, #1
     b       .Lfw_ploop
@@ -439,6 +459,229 @@ ui_flow_wire:
     ldp     x29, x30, [sp], #80
     ret
 .size ui_flow_wire, .-ui_flow_wire
+
+// ============================================================================
+// Helper: ui_flow_bus(x19=ctx, w0=x0, w1=y0, w2=midY, w3=x1, w4=y1, w5=color, w6=flags)
+// Draws continuous 3-segment Z-routing wire (x0,y0)->(x0,midY)->(x1,midY)->(x1,y1)
+// with orbs gliding continuously at constant pixel speed + smooth edgeAlpha fade!
+// ============================================================================
+.global ui_flow_bus
+.type ui_flow_bus, %function
+ui_flow_bus:
+    stp     x29, x30, [sp, #-96]!
+    mov     x29, sp
+    stp     x20, x21, [sp, #16]
+    stp     x22, x23, [sp, #32]
+    stp     x24, x25, [sp, #48]
+    stp     x26, x27, [sp, #64]
+    stp     x28, xzr, [sp, #80]
+    sub     sp, sp, #32
+
+    mov     w20, w0                     // x0
+    mov     w21, w1                     // y0
+    mov     w22, w2                     // midY
+    mov     w23, w3                     // x1
+    mov     w24, w4                     // y1
+    mov     w25, w5                     // color
+    mov     w26, w6                     // flags (bit0=active, bit3=dashed)
+
+    and     w10, w25, #0x00FFFFFF
+    mov     w11, w10
+    ldr     w9, =0x72000000
+    orr     w10, w10, w9
+    ldr     w9, =0x30000000
+    orr     w11, w11, w9
+    tst     w26, #1
+    csel    w27, w10, w11, ne           // wire color
+
+    // Draw the 3 wire segments (dashed if bit3 set, else solid)
+    tst     w26, #8
+    bne     .Lfb_dash
+    mov     w0, w20
+    mov     w1, w21
+    mov     w2, w20
+    mov     w3, w22
+    mov     w4, w27
+    mov     w5, #4
+    bl      ui_line
+    mov     w0, w20
+    mov     w1, w22
+    mov     w2, w23
+    mov     w3, w22
+    mov     w4, w27
+    mov     w5, #4
+    bl      ui_line
+    mov     w0, w23
+    mov     w1, w22
+    mov     w2, w23
+    mov     w3, w24
+    mov     w4, w27
+    mov     w5, #4
+    bl      ui_line
+    b       .Lfb_orbs
+
+.Lfb_dash:
+    mov     w0, w20
+    mov     w1, w21
+    mov     w2, w20
+    mov     w3, w22
+    mov     w4, w27
+    mov     w5, #4
+    mov     w6, #14
+    bl      ui_dashed_line
+    mov     w0, w20
+    mov     w1, w22
+    mov     w2, w23
+    mov     w3, w22
+    mov     w4, w27
+    mov     w5, #4
+    mov     w6, #14
+    bl      ui_dashed_line
+    mov     w0, w23
+    mov     w1, w22
+    mov     w2, w23
+    mov     w3, w24
+    mov     w4, w27
+    mov     w5, #4
+    mov     w6, #14
+    bl      ui_dashed_line
+
+.Lfb_orbs:
+    tst     w26, #1
+    beq     .Lfb_done
+
+    // Segment lengths: L1=|midY-y0|, L2=|x1-x0|, L3=|y1-midY|, L=L1+L2+L3
+    sub     w9, w22, w21
+    cmp     w9, #0
+    cneg    w9, w9, lt                  // L1
+    sub     w10, w23, w20
+    cmp     w10, #0
+    cneg    w10, w10, lt                // L2
+    sub     w11, w24, w22
+    cmp     w11, #0
+    cneg    w11, w11, lt                // L3
+    add     w12, w9, w10
+    add     w12, w12, w11               // L total
+    cmp     w12, #20
+    blt     .Lfb_done
+
+    str     w9, [sp, #0]                // L1
+    str     w10, [sp, #4]               // L2
+    str     w11, [sp, #8]               // L3
+    str     w12, [sp, #12]              // L
+
+    mov     w13, #84
+    add     w14, w12, #42
+    udiv    w27, w14, w13               // count = round(L / 84)
+    cmp     w27, #2
+    mov     w13, #2
+    csel    w27, w13, w27, lt
+    cmp     w27, #5
+    mov     w13, #5
+    csel    w27, w13, w27, gt
+
+    adrp    x9, g_phase_milli
+    ldr     w9, [x9, :lo12:g_phase_milli]
+    str     w9, [sp, #16]               // phaseMilli (0..999)
+
+    mov     w28, #0                     // i = 0..count-1
+.Lfb_lp:
+    cmp     w28, w27
+    bge     .Lfb_done
+
+    // tm = (phaseMilli + i * 1000 / count) % 1000
+    mov     w9, #1000
+    mul     w10, w28, w9
+    udiv    w10, w10, w27
+    ldr     w11, [sp, #16]
+    add     w10, w10, w11
+    cmp     w10, #1000
+    blt     .Lfb_tm_ok
+    sub     w10, w10, #1000
+.Lfb_tm_ok:
+    // edgeAlpha on [0..140] and [860..1000]
+    mov     w11, #1000
+    sub     w11, w11, w10
+    cmp     w10, w11
+    csel    w11, w10, w11, lt           // min(tm, 1000-tm)
+    cmp     w11, #140
+    bge     .Lfb_ea_255
+    mov     w12, #255
+    mul     w11, w11, w12
+    mov     w12, #140
+    udiv    w4, w11, w12
+    b       .Lfb_pos
+.Lfb_ea_255:
+    mov     w4, #255
+
+.Lfb_pos:
+    // d = tm * L / 1000
+    ldr     w12, [sp, #12]
+    mul     w13, w10, w12
+    mov     w14, #1000
+    udiv    w13, w13, w14               // d in [0..L]
+
+    ldr     w9, [sp, #0]                // L1
+    cmp     w13, w9
+    bgt     .Lfb_s2
+    // Segment 1: (x0, y0 -> midY)
+    mov     w0, w20
+    sub     w14, w22, w21
+    mul     w14, w14, w13
+    cmp     w9, #1
+    mov     w15, #1
+    csel    w9, w15, w9, lt
+    sdiv    w14, w14, w9
+    add     w1, w21, w14
+    b       .Lfb_draw
+
+.Lfb_s2:
+    sub     w13, w13, w9                // d - L1
+    ldr     w10, [sp, #4]               // L2
+    cmp     w13, w10
+    bgt     .Lfb_s3
+    // Segment 2: (x0 -> x1, midY)
+    sub     w14, w23, w20
+    mul     w14, w14, w13
+    cmp     w10, #1
+    mov     w15, #1
+    csel    w10, w15, w10, lt
+    sdiv    w14, w14, w10
+    add     w0, w20, w14
+    mov     w1, w22
+    b       .Lfb_draw
+
+.Lfb_s3:
+    sub     w13, w13, w10               // d - L1 - L2
+    ldr     w11, [sp, #8]               // L3
+    // Segment 3: (x1, midY -> y1)
+    mov     w0, w23
+    sub     w14, w24, w22
+    mul     w14, w14, w13
+    cmp     w11, #1
+    mov     w15, #1
+    csel    w11, w15, w11, lt
+    sdiv    w14, w14, w11
+    add     w1, w22, w14
+
+.Lfb_draw:
+    mov     w2, #7
+    mov     w3, w25
+    bl      ui_glow_ball_alpha
+
+    add     w28, w28, #1
+    b       .Lfb_lp
+
+.Lfb_done:
+    add     sp, sp, #32
+    ldp     x28, xzr, [sp, #80]
+    ldp     x26, x27, [sp, #64]
+    ldp     x24, x25, [sp, #48]
+    ldp     x22, x23, [sp, #32]
+    ldp     x20, x21, [sp, #16]
+    ldp     x29, x30, [sp], #96
+    ret
+.size ui_flow_bus, .-ui_flow_bus
 
 // ============================================================================
 // JNI 1: void nativeUiSetSurface(Surface surface, int scrW, int scrH, int topPx, int botPx)
@@ -645,13 +888,13 @@ Java_com_reborn_power_NativeCore_nativeUiUpdateTelemetry:
     add     w6, w6, #1
     cbnz    w9, .Lut_idx_lp
     add     w7, w7, #1
-    cmp     w7, #16
+    cmp     w7, #20
     bge     .Lut_ret
     str     w6, [x5, w7, uxtw #2]
     b       .Lut_idx_lp
 .Lut_idx_fill:
     add     w7, w7, #1
-    cmp     w7, #16
+    cmp     w7, #20
     bge     .Lut_ret
     str     w22, [x5, w7, uxtw #2]
     b       .Lut_idx_fill
@@ -854,6 +1097,8 @@ Java_com_reborn_power_NativeCore_nativeUiTouch:
     str     w10, [x9, :lo12:g_t_down]
     adrp    x9, g_t_drag
     str     wzr, [x9, :lo12:g_t_drag]
+    adrp    x9, g_vel_y
+    str     wzr, [x9, :lo12:g_vel_y]
     adrp    x9, g_t_slider
     str     wzr, [x9, :lo12:g_t_slider]
     adrp    x9, g_t_sx
@@ -932,6 +1177,22 @@ Java_com_reborn_power_NativeCore_nativeUiTouch:
     str     w10, [x9, :lo12:g_t_drag]
 
 .Ltc_do_scr:
+    // Exponentially smoothed scroll velocity for natural Android fling inertia!
+    adrp    x9, g_vel_y
+    ldr     w10, [x9, :lo12:g_vel_y]
+    mov     w12, #3
+    mul     w10, w10, w12
+    mov     w12, #5
+    madd    w10, w11, w12, w10
+    asr     w10, w10, #3
+    cmp     w10, #180
+    mov     w12, #180
+    csel    w10, w12, w10, gt
+    cmp     w10, #-180
+    mov     w12, #-180
+    csel    w10, w12, w10, lt
+    str     w10, [x9, :lo12:g_vel_y]
+
     adrp    x9, g_prefs_flags
     ldr     w9, [x9, :lo12:g_prefs_flags]
     tst     w9, #256
@@ -988,8 +1249,22 @@ Java_com_reborn_power_NativeCore_nativeUiTouch:
     cbnz    w10, .Ltc_zero
     adrp    x9, g_t_drag
     ldr     w10, [x9, :lo12:g_t_drag]
-    cbnz    w10, .Ltc_zero
+    cbz     w10, .Ltc_hit_start
+    // Was dragging -> kick off smooth VSync fling if |velY| >= 4!
+    adrp    x9, g_vel_y
+    ldr     w10, [x9, :lo12:g_vel_y]
+    cmp     w10, #0
+    cneg    w11, w10, lt
+    cmp     w11, #4
+    blt     .Ltc_fling_stop
+    mov     w0, #28                     // action 28 = start smooth fling
+    ret
+.Ltc_fling_stop:
+    str     wzr, [x9, :lo12:g_vel_y]
+    mov     w0, #0
+    ret
 
+.Ltc_hit_start:
     adrp    x9, g_hit_cnt
     ldr     w10, [x9, :lo12:g_hit_cnt]
     adrp    x11, g_hits
@@ -1019,6 +1294,66 @@ Java_com_reborn_power_NativeCore_nativeUiTouch:
     beq     .Ltc_hit_lp
     ret
 .size Java_com_reborn_power_NativeCore_nativeUiTouch, .-Java_com_reborn_power_NativeCore_nativeUiTouch
+
+// ============================================================================
+// JNI 6b: int nativeUiTickFling()
+// Advances smooth scroll inertia one VSync step with 0.92 exponential friction.
+// Returns 1 while still flinging, 0 once settled (0 FPS idle!).
+// ============================================================================
+.global Java_com_reborn_power_NativeCore_nativeUiTickFling
+.type Java_com_reborn_power_NativeCore_nativeUiTickFling, %function
+Java_com_reborn_power_NativeCore_nativeUiTickFling:
+    adrp    x9, g_vel_y
+    ldr     w10, [x9, :lo12:g_vel_y]
+    cbz     w10, .Ltf_stop
+
+    adrp    x11, g_prefs_flags
+    ldr     w11, [x11, :lo12:g_prefs_flags]
+    tst     w11, #256
+    adrp    x12, g_scroll_t0
+    add     x12, x12, :lo12:g_scroll_t0
+    adrp    x13, g_scroll_t1
+    add     x13, x13, :lo12:g_scroll_t1
+    csel    x12, x13, x12, ne
+
+    adrp    x14, g_max_scr_t0
+    add     x14, x14, :lo12:g_max_scr_t0
+    adrp    x15, g_max_scr_t1
+    add     x15, x15, :lo12:g_max_scr_t1
+    csel    x14, x15, x14, ne
+
+    ldr     w16, [x12]
+    ldr     w17, [x14]
+    add     w11, w16, w10
+    cmp     w11, #0
+    blt     .Ltf_clamp_min
+    cmp     w11, w17
+    bgt     .Ltf_clamp_max
+    str     w11, [x12]
+
+    // Friction: vel = vel * 92 / 100
+    mov     w12, #92
+    mul     w10, w10, w12
+    mov     w12, #100
+    sdiv    w10, w10, w12
+    cmp     w10, #0
+    cneg    w11, w10, lt
+    cmp     w11, #2
+    blt     .Ltf_stop
+    str     w10, [x9, :lo12:g_vel_y]
+    mov     w0, #1
+    ret
+
+.Ltf_clamp_min:
+    str     wzr, [x12]
+    b       .Ltf_stop
+.Ltf_clamp_max:
+    str     w17, [x12]
+.Ltf_stop:
+    str     wzr, [x9, :lo12:g_vel_y]
+    mov     w0, #0
+    ret
+.size Java_com_reborn_power_NativeCore_nativeUiTickFling, .-Java_com_reborn_power_NativeCore_nativeUiTickFling
 
 // ============================================================================
 // JNI 7: void nativeUiRender(int phaseMilli)
@@ -1399,15 +1734,146 @@ render_tab0:
     tst     w24, #2
     bne     .Lt0_detailed
 
-    // ---- COMPACT FLOW DIAGRAM (exact match to pixel_fast_start.png) ----
-    // Wires first (behind boxes & ring)
+    // ---- COMPACT FLOW DIAGRAM (exact match to original PowerFlowView.java!) ----
+    tst     x23, #1                     // plugged?
+    bne     .Lt0_cmp_plugged
+
+    // UNPLUGGED 2-BOX MODE: BATTERIE (Coral) ──SORTIE BATTERIE / mA──► SYSTÈME (Amber)
+    mov     w0, #388
+    add     w1, w20, #276
+    mov     w2, #692
+    add     w3, w20, #276
+    ldr     w4, =C_COR
+    ldr     x9, [x22, #136]             // pBatOutMw
+    cmp     x9, #10
+    cset    w5, gt
+    bl      ui_flow_wire
+
+    mov     w0, #540
+    add     w1, w20, #224
+    adr     x2, .Ls_sbat
+    ldr     w3, =C_COR
+    mov     w4, #5
+    mov     w5, #1
+    bl      ui_text
+
+    mov     x0, sp
+    ldr     x1, [x22, #80]              // iBatUa
+    cmp     x1, #0
+    cneg    x1, x1, lt
+    mov     w2, #0
+    bl      fmt_curr
+    mov     w0, #540
+    add     w1, w20, #300
+    mov     x2, sp
+    ldr     w3, =C_SUB
+    mov     w4, #4
+    mov     w5, #1
+    bl      ui_text
+
+    // Left Coral Box: BATTERIE (x=76, y+184, w=312, h=184, r=30)
+    mov     w0, #76
+    add     w1, w20, #184
+    mov     w2, #312
+    mov     w3, #184
+    mov     w4, #30
+    ldr     w5, =C_COR
+    bl      ui_tint_box
+    mov     w0, #232
+    add     w1, w20, #210
+    adr     x2, .Ls_batterie
+    ldr     w3, =C_COR
+    mov     w4, #5
+    mov     w5, #1
+    bl      ui_text
+    mov     x0, sp
+    ldr     x1, [x22, #176]             // socPercent
+    mov     w2, #0
+    bl      fmt_int
+    mov     w9, #'%'
+    strb    w9, [x0], #1
+    strb    wzr, [x0]
+    mov     w0, #232
+    add     w1, w20, #248
+    mov     x2, sp
+    ldr     w3, =C_TXT
+    mov     w4, #1
+    mov     w5, #1
+    bl      ui_text
+    mov     x0, sp
+    ldr     x1, [x22, #72]              // vBatUv
+    mov     x9, #10000
+    sdiv    x1, x1, x9
+    mov     w2, #2
+    mov     w3, #0
+    bl      fmt_dec
+    adr     x1, .Ls_v_dot
+    bl      fmt_str
+    ldr     x1, [x22, #184]             // tempDeciC
+    mov     w2, #1
+    mov     w3, #0
+    bl      fmt_dec
+    adr     x1, .Ls_degc
+    bl      fmt_str
+    mov     w0, #232
+    add     w1, w20, #310
+    mov     x2, sp
+    ldr     w3, =C_SUB
+    mov     w4, #4
+    mov     w5, #1
+    bl      ui_text
+
+    // Right Amber Box: SYSTÈME (x=692, y+184, w=312, h=184, r=30)
+    mov     w0, #692
+    add     w1, w20, #184
+    mov     w2, #312
+    mov     w3, #184
+    mov     w4, #30
+    ldr     w5, =C_AMB
+    bl      ui_tint_box
+    mov     w0, #848
+    add     w1, w20, #210
+    adr     x2, .Ls_systeme
+    ldr     w3, =C_AMB
+    mov     w4, #5
+    mov     w5, #1
+    bl      ui_text
+    mov     x0, sp
+    ldr     x1, [x22, #128]
+    mov     w2, #0
+    bl      fmt_watts
+    mov     w0, #848
+    add     w1, w20, #248
+    mov     x2, sp
+    ldr     w3, =C_TXT
+    mov     w4, #1
+    mov     w5, #1
+    bl      ui_text
+    mov     w0, #848
+    add     w1, w20, #310
+    adr     x2, .Ls_conso_act
+    ldr     w3, =C_SUB
+    mov     w4, #4
+    mov     w5, #1
+    bl      ui_text
+
+    add     w26, w20, #480
+    b       .Lt0_throttle_chk
+
+.Lt0_cmp_plugged:
+    // PLUGGED 3-NODE FLOW + PMIC RING (Violet for Qi wireless, Cyan for USB)
+    tst     x23, #2
+    ldr     w27, =C_CYAN
+    ldr     w9, =C_VIO
+    csel    w27, w9, w27, ne            // inCol
+
     // 1) Entrée -> PMIC Ring: (350, y+276) -> (406, y+276)
     mov     w0, #350
     add     w1, w20, #276
     mov     w2, #406
     add     w3, w20, #276
-    ldr     w4, =C_CYAN
-    ldr     x9, [x22, #24]              // pInMw
+    mov     w4, w27
+    ldr     x9, [x22, #24]
     cmp     x9, #40
     cset    w5, gt
     bl      ui_flow_wire
@@ -1537,13 +2003,13 @@ render_tab0:
     bl      ui_text
 
 .Lt0_in_box:
-    // Left Box: ENTRÉE (x=76, y+186, w=274, h=180, r=30)
+    // Left Box: ENTRÉE / SANS-FIL (x=76, y+186, w=274, h=180, r=30)
     mov     w0, #76
     add     w1, w20, #186
     mov     w2, #274
     mov     w3, #180
     mov     w4, #30
-    ldr     w5, =C_CYAN
+    mov     w5, w27
     bl      ui_tint_box
 
     mov     w0, #213
@@ -1552,7 +2018,7 @@ render_tab0:
     adr     x2, .Ls_entree
     adr     x9, .Ls_qi_in
     csel    x2, x9, x2, ne
-    ldr     w3, =C_CYAN
+    mov     w3, w27
     mov     w4, #5
     mov     w5, #1
     bl      ui_text
@@ -1801,77 +2267,66 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Routing wires: Top (540, y+258) -> bus y+292 -> Left Buck (296, y+328) & Right Pump (784, y+328)
-    tst     x23, #1                     // plugged?
+    // Continuous Z-routing buses (zero jumps at corners!):
+    // Top Source (540, y+258) -> midY (y+292) -> Left Buck (296, y+328) & Right Pump (784, y+328)
+    tst     x23, #1
     cset    w27, ne                     // pluggedFlag
-    mov     w0, #540
-    add     w1, w20, #258
-    mov     w2, #540
-    add     w3, w20, #292
-    mov     w4, w26
-    mov     w5, w27
-    bl      ui_flow_wire
-
-    // Bus left (540 -> 296) + drop to Buck (active when plugged & !directPps)
-    tst     x23, #2048
-    bic     w28, w27, w27               // prepare buckActive
-    cset    w9, eq
-    and     w28, w27, w9                // buckActive = plugged && !directPps
-    mov     w0, #540
-    add     w1, w20, #292
-    mov     w2, #296
-    add     w3, w20, #292
-    mov     w4, w26
-    mov     w5, w28
-    cbnz    w28, .Lt0_dw_bl
-    orr     w5, w5, #8                  // dashed when inactive
-.Lt0_dw_bl:
-    bl      ui_flow_wire
-    mov     w0, #296
-    add     w1, w20, #292
-    mov     w2, #296
-    add     w3, w20, #328
-    mov     w4, w26
-    mov     w5, w28
-    cbnz    w28, .Lt0_dw_bl2
-    orr     w5, w5, #8
-.Lt0_dw_bl2:
-    bl      ui_flow_wire
-
-    // Bus right (540 -> 784) + drop to Pump (active when plugged && directPps: bits 0 & 11 = 2049)
     mov     x10, #2049
     and     x9, x23, x10
     cmp     x9, x10
-    cset    w28, eq                     // w28 = pumpActive (re-read below after buck!)
-    str     w28, [sp, #248]             // safe stack slot across ui_flow_wire calls!
-    mov     w0, #540
-    add     w1, w20, #292
-    mov     w2, #784
-    add     w3, w20, #292
-    ldr     w4, =C_VIO
-    ldr     w5, [sp, #248]
-    cbnz    w5, .Lt0_dw_pr1
-    ldr     w4, =C_DIM
-    orr     w5, w5, #8
-.Lt0_dw_pr1:
-    bl      ui_flow_wire
-    mov     w0, #784
-    add     w1, w20, #292
-    mov     w2, #784
-    add     w3, w20, #328
-    ldr     w4, =C_VIO
-    ldr     w5, [sp, #248]
-    cbnz    w5, .Lt0_dw_pr2
-    ldr     w4, =C_DIM
-    orr     w5, w5, #8
-.Lt0_dw_pr2:
-    bl      ui_flow_wire
+    cset    w9, eq                      // pumpActive = plugged && directPps
+    str     w9, [sp, #248]
 
-    // Recompute w28 = buckActive = plugged && !directPps
     tst     x23, #2048
-    cset    w9, eq
-    and     w28, w27, w9
+    cset    w10, eq
+    and     w28, w27, w10               // buckActive = plugged && !directPps
 
+    // Draw inactive branch FIRST (dashed), then active branch ON TOP with smooth continuous orbs!
+    cbnz    w9, .Lt0_bus_pps_top
+    // Pump inactive (dashed): (540, y+258) -> y+292 -> (784, y+328)
+    mov     w0, #540
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #784
+    add     w4, w20, #328
+    ldr     w5, =C_DIM
+    mov     w6, #8
+    bl      ui_flow_bus
+    // Buck branch (solid+orbs if buckActive, else dashed)
+    mov     w0, #540
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #296
+    add     w4, w20, #328
+    mov     w5, w26
+    mov     w6, w28
+    cbnz    w28, .Lt0_bus_bk_go
+    orr     w6, w6, #8
+.Lt0_bus_bk_go:
+    bl      ui_flow_bus
+    b       .Lt0_bus_done
+
+.Lt0_bus_pps_top:
+    // Buck inactive (dashed)
+    mov     w0, #540
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #296
+    add     w4, w20, #328
+    ldr     w5, =C_DIM
+    mov     w6, #8
+    bl      ui_flow_bus
+    // Pump active (solid+orbs in Cyan/Violet)
+    mov     w0, #540
+    add     w1, w20, #258
+    add     w2, w20, #292
+    mov     w3, #784
+    add     w4, w20, #328
+    ldr     w5, =C_VIO
+    mov     w6, #1
+    bl      ui_flow_bus
+
+.Lt0_bus_done:
     // Middle Row Boxes (y+328, h=174): Left Buck (x=76, w=440) & Right Pump (x=564, w=440)
     mov     w0, #76
     add     w1, w20, #328
@@ -1908,11 +2363,16 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Buck metrics: "η 91.0% • 26.3°C"
+    // Buck metrics (exact original): "η ~91.0% • -0.28 W" (or "EN VEILLE" when unplugged)
     mov     x0, sp
+    cbnz    w27, .Lt0_bk_val_on
+    adr     x1, .Ls_en_veille
+    bl      fmt_str
+    b       .Lt0_bk_m_dr
+.Lt0_bk_val_on:
     ldr     x9, [x22, #160]
     cmp     x9, #0
-    blt     .Lt0_bk_tmp
+    blt     .Lt0_bk_act
     adr     x1, .Ls_eta_sp
     bl      fmt_str
     tst     x23, #512
@@ -1927,22 +2387,17 @@ render_tab0:
     mov     w9, #'%'
     strb    w9, [x0], #1
     strb    wzr, [x0]
-.Lt0_bk_tmp:
-    ldr     x9, [x22, #352]             // tel[44] = tempPmicC*10
-    mov     x10, #-9000
-    cmp     x9, x10
-    ble     .Lt0_bk_m_dr
-    mov     x10, sp
-    cmp     x0, x10
-    beq     .Lt0_bk_t_go
-    adr     x1, .Ls_dot_sp
+    ldr     x9, [x22, #152]             // pLossMw
+    cmp     x9, #0
+    blt     .Lt0_bk_m_dr
+    adr     x1, .Ls_dot_neg
     bl      fmt_str
-.Lt0_bk_t_go:
-    ldr     x1, [x22, #352]
-    mov     w2, #1
-    mov     w3, #0
-    bl      fmt_dec
-    adr     x1, .Ls_degc
+    ldr     x1, [x22, #152]
+    mov     w2, #0
+    bl      fmt_watts
+    b       .Lt0_bk_m_dr
+.Lt0_bk_act:
+    adr     x1, .Ls_actif_caps
     bl      fmt_str
 .Lt0_bk_m_dr:
     mov     w0, #296
@@ -1953,16 +2408,40 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Buck bottom subtitle ("Régulation Buck" or "Mode Bypass V_SYS")
-    mov     w0, #296
-    add     w1, w20, #462
+    // Buck bottom subtitle (exact original): "26.4°C • Buck" or "26.4°C • Bypass"
+    mov     x0, sp
+    ldr     x9, [x22, #352]             // tel[44] = tempPmicC*10
+    mov     x10, #-9000
+    cmp     x9, x10
+    ble     .Lt0_bk_sub_notmp
+    mov     x1, x9
+    mov     w2, #1
+    mov     w3, #0
+    bl      fmt_dec
+    adr     x1, .Ls_degc_dot
+    bl      fmt_str
     ldr     x9, [x22, #96]
     cmp     x9, #0
     cneg    x9, x9, lt
     cmp     x9, #100
-    adr     x2, .Ls_reg_buck
+    adr     x1, .Ls_buck_w
+    adr     x10, .Ls_bypass_w
+    csel    x1, x10, x1, lt
+    bl      fmt_str
+    b       .Lt0_bk_sub_dr
+.Lt0_bk_sub_notmp:
+    ldr     x9, [x22, #96]
+    cmp     x9, #0
+    cneg    x9, x9, lt
+    cmp     x9, #100
+    adr     x1, .Ls_reg_buck
     adr     x10, .Ls_bypass_vsys
-    csel    x2, x10, x2, lt
+    csel    x1, x10, x1, lt
+    bl      fmt_str
+.Lt0_bk_sub_dr:
+    mov     w0, #296
+    add     w1, w20, #462
+    mov     x2, sp
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #1
@@ -1995,7 +2474,7 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    mov     w0, #9                      // pump chip name
+    mov     w0, #9
     bl      get_str
     mov     x2, x0
     mov     w0, #784
@@ -2019,21 +2498,23 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Pump bottom subtitle: "Condensateurs 2:1 • 26.2°C"
+    // Pump bottom subtitle (exact original): "26.3°C • Condens. 2:1"
     mov     x0, sp
-    adr     x1, .Ls_cond_21
-    bl      fmt_str
     ldr     x9, [x22, #360]             // tel[45] = tempPumpC*10
     mov     x10, #-9000
     cmp     x9, x10
-    ble     .Lt0_pmp_sub_dr
-    adr     x1, .Ls_dot_sp
-    bl      fmt_str
-    ldr     x1, [x22, #360]
+    ble     .Lt0_pmp_notmp
+    mov     x1, x9
     mov     w2, #1
     mov     w3, #0
     bl      fmt_dec
-    adr     x1, .Ls_degc
+    adr     x1, .Ls_degc_dot
+    bl      fmt_str
+    adr     x1, .Ls_cond_short
+    bl      fmt_str
+    b       .Lt0_pmp_sub_dr
+.Lt0_pmp_notmp:
+    adr     x1, .Ls_cond_21
     bl      fmt_str
 .Lt0_pmp_sub_dr:
     mov     w0, #784
@@ -2044,8 +2525,7 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Middle Vertical & BATT-FET Horizontal Bus (y+502 .. y+612)
-    // Left vertical drop: Buck (296, y+502) -> Rail V_SYS (296, y+612)
+    // Middle Vertical & Split BATT-FET Horizontal Bus (y+502 .. y+612)
     mov     w0, #296
     add     w1, w20, #502
     mov     w2, #296
@@ -2054,7 +2534,6 @@ render_tab0:
     mov     w5, #1
     bl      ui_flow_wire
 
-    // Right vertical drop: Pump (784, y+502) -> Fuel Gauge (784, y+612)
     mov     w0, #784
     add     w1, w20, #502
     mov     w2, #784
@@ -2070,48 +2549,47 @@ render_tab0:
 .Lt0_dw_rdrop:
     bl      ui_flow_wire
 
-    // Horizontal BATT-FET Bus at y+556: 296 <-> 784
-    ldr     x9, [x22, #96]              // pBatMw signed
+    // Cleanly split BATT-FET horizontal bus on BOTH sides of pill (296->378 & 702->784) so orbs never clip under pill!
+    ldr     x9, [x22, #96]
     cmp     x9, #0
     cneg    x10, x9, lt
-    cmp     x10, #100                   // |pBat| >= 0.1W -> BATT-FET FERMÉ
+    cmp     x10, #100
     cset    w26, ge                     // fetClosed
+    cbz     w26, .Lt0_fet_iso_wire
+    cmp     x9, #0
+    ldr     w27, =C_EMR
+    ldr     w10, =C_COR
+    csel    w27, w10, w27, lt
+    mov     w28, #1
+    cmp     x9, #0
+    bge     .Lt0_fet_wgo
+    orr     w28, w28, #2
+    b       .Lt0_fet_wgo
+.Lt0_fet_iso_wire:
+    ldr     w27, =C_AMB
+    mov     w28, #8
+.Lt0_fet_wgo:
     mov     w0, #296
+    add     w1, w20, #556
+    mov     w2, #378
+    add     w3, w20, #556
+    mov     w4, w27
+    mov     w5, w28
+    bl      ui_flow_wire
+    mov     w0, #702
     add     w1, w20, #556
     mov     w2, #784
     add     w3, w20, #556
-    cbz     w26, .Lt0_fet_iso_wire
-    cmp     x9, #0
-    ldr     w4, =C_EMR
-    ldr     w10, =C_COR
-    csel    w4, w10, w4, lt
-    mov     w5, #1
-    cmp     x9, #0
-    bge     .Lt0_fet_wgo
-    orr     w5, w5, #2
-    b       .Lt0_fet_wgo
-.Lt0_fet_iso_wire:
-    ldr     w4, =C_AMB
-    mov     w5, #8                      // dashed orange when isolated!
-.Lt0_fet_wgo:
+    mov     w4, w27
+    mov     w5, w28
     bl      ui_flow_wire
 
-    // Opaque BATT-FET Pill centered cleanly over horizontal bus (x=378, y+528, w=324, h=56, r=28)
+    // Opaque BATT-FET Pill centered cleanly between left & right wires (x=378, y+528, w=324, h=56, r=28)
     tst     w24, #1
     ldr     w5, =C_CARD_DARK
     ldr     w9, =C_CARD_AMOL
     csel    w5, w9, w5, ne
-    cbnz    w26, .Lt0_fet_p_col
-    ldr     w6, =C_AMB
-    b       .Lt0_fet_p_dr
-.Lt0_fet_p_col:
-    ldr     x9, [x22, #96]
-    cmp     x9, #0
-    ldr     w6, =C_EMR
-    ldr     w10, =C_COR
-    csel    w6, w10, w6, lt
-.Lt0_fet_p_dr:
-    mov     w27, w6
+    mov     w6, w27
     mov     w0, #378
     add     w1, w20, #528
     mov     w2, #324
@@ -2149,11 +2627,30 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    mov     w0, #11                     // soc name
+    // SoC + CPU temp (exact original): "Google Tensor • 37°C"
+    mov     w0, #11
     bl      get_str
-    mov     x2, x0
+    mov     x1, x0
+    mov     x0, sp
+    bl      fmt_str
+    ldr     x9, [x22, #336]             // tel[42] = tempCpuC*10
+    mov     x10, #-9000
+    cmp     x9, x10
+    ble     .Lt0_soc_dr
+    adr     x1, .Ls_dot_sp
+    bl      fmt_str
+    ldr     x9, [x22, #336]
+    add     x9, x9, #5
+    mov     x10, #10
+    sdiv    x1, x9, x10
+    mov     w2, #0
+    bl      fmt_int
+    adr     x1, .Ls_degc
+    bl      fmt_str
+.Lt0_soc_dr:
     mov     w0, #296
     add     w1, w20, #662
+    mov     x2, sp
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #1
@@ -2176,10 +2673,8 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // V_SYS voltage subtitle: "Rail ~4.22V"
+    // V_SYS voltage + current subtitle (exact original): "~4.37V • 117mA"
     mov     x0, sp
-    adr     x1, .Ls_vsys_pfx
-    bl      fmt_str
     tst     x23, #1024
     bne     .Lt0_d_vs_m
     mov     w9, #'~'
@@ -2191,9 +2686,20 @@ render_tab0:
     mov     w2, #2
     mov     w3, #0
     bl      fmt_dec
-    mov     w9, #'V'
-    strb    w9, [x0], #1
-    strb    wzr, [x0]
+    adr     x1, .Ls_v_dot
+    bl      fmt_str
+    // iSysMa = pSysMw * 1_000_000 / max(1_000_000, vSysUv)
+    ldr     x9, [x22, #128]
+    ldr     x10, =1000000
+    mul     x9, x9, x10
+    ldr     x11, [x22, #216]
+    cmp     x11, x10
+    csel    x11, x10, x11, lt
+    udiv    x1, x9, x11
+    mov     w2, #0
+    bl      fmt_int
+    adr     x1, .Ls_ma
+    bl      fmt_str
     mov     w0, #296
     add     w1, w20, #752
     mov     x2, sp
@@ -3107,9 +3613,45 @@ render_tab0:
     bl      ui_rrect
 
 .Lt0_bar_lbl:
+    // Exact original dynamic breakdown legend: "Bat 2.33 W • Sys ~1.04 W • Pertes ~0.33 W"
+    mov     x0, sp
+    tst     x23, #1
+    beq     .Lt0_bl_unpl
+    adr     x1, .Ls_bat_sp
+    bl      fmt_str
+    ldr     x1, [x22, #96]
+    cmp     x1, #0
+    csel    x1, xzr, x1, lt
+    mov     w2, #0
+    bl      fmt_watts
+    adr     x1, .Ls_sys_dot
+    bl      fmt_str
+    tst     x23, #32
+    beq     .Lt0_bl_snt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_bl_snt:
+    ldr     x1, [x22, #128]
+    mov     w2, #0
+    bl      fmt_watts
+    adr     x1, .Ls_pert_dot
+    bl      fmt_str
+    ldr     x1, [x22, #152]
+    cmp     x1, #0
+    csel    x1, xzr, x1, lt
+    mov     w2, #0
+    bl      fmt_watts
+    b       .Lt0_bl_dr
+.Lt0_bl_unpl:
+    adr     x1, .Ls_bat_to_sys
+    bl      fmt_str
+    ldr     x1, [x22, #128]
+    mov     w2, #0
+    bl      fmt_watts
+.Lt0_bl_dr:
     mov     w0, #72
     add     w1, w20, #406
-    adr     x2, .Ls_bar_leg
+    mov     x2, sp
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
@@ -3118,7 +3660,7 @@ render_tab0:
     add     w20, w20, #484
 
     // ========================================================================
-    // CARD 4: HISTORIQUE PUISSANCE (90s)
+    // CARD 4: HISTORIQUE PUISSANCE (90s) WITH LIVE INSTANTANEOUS VALUES
     // ========================================================================
     mov     w0, #36
     mov     w1, w20
@@ -3135,41 +3677,63 @@ render_tab0:
     mov     w5, #0
     bl      ui_text
 
-    // Legend row
-    mov     w0, #164
+    // Legend row WITH LIVE INSTANTANEOUS VALUES ("In 3.70 W   Bat +2.33 W   Sys 1.04 W")
+    mov     w0, #160
     add     w1, w20, #96
     mov     w2, #9
     ldr     w3, =C_CYAN
     bl      ui_circle
-    mov     w0, #184
+    mov     x0, sp
+    adr     x1, .Ls_in_sp
+    bl      fmt_str
+    ldr     x1, [x22, #24]
+    mov     w2, #0
+    bl      fmt_watts
+    mov     w0, #178
     add     w1, w20, #80
-    adr     x2, .Ls_leg_in
+    mov     x2, sp
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
     bl      ui_text
 
-    mov     w0, #360
+    ldr     x9, [x22, #96]
+    cmp     x9, #-50
+    ldr     w3, =C_EMR
+    ldr     w10, =C_COR
+    csel    w3, w10, w3, lt
+    mov     w0, #432
     add     w1, w20, #96
     mov     w2, #9
-    ldr     w3, =C_EMR
     bl      ui_circle
-    mov     w0, #380
+    mov     x0, sp
+    adr     x1, .Ls_bat_sp
+    bl      fmt_str
+    ldr     x1, [x22, #96]
+    mov     w2, #1
+    bl      fmt_watts
+    mov     w0, #450
     add     w1, w20, #80
-    adr     x2, .Ls_leg_bat
+    mov     x2, sp
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
     bl      ui_text
 
-    mov     w0, #576
+    mov     w0, #744
     add     w1, w20, #96
     mov     w2, #9
     ldr     w3, =C_AMB
     bl      ui_circle
-    mov     w0, #596
+    mov     x0, sp
+    adr     x1, .Ls_sys_sp
+    bl      fmt_str
+    ldr     x1, [x22, #128]
+    mov     w2, #0
+    bl      fmt_watts
+    mov     w0, #762
     add     w1, w20, #80
-    adr     x2, .Ls_leg_sys
+    mov     x2, sp
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
@@ -3358,7 +3922,7 @@ render_tab0:
     fmov    s25, w11
     fmov    s26, w12
 
-    // 1) Input (Cyan)
+    // 1) Input (Cyan) + soft vertical gradient area fill
     adrp    x10, g_ch_in
     add     x10, x10, :lo12:g_ch_in
     fmov    w11, s25
@@ -3376,11 +3940,19 @@ render_tab0:
     sdiv    w14, w14, w28
     add     w3, w20, #138
     add     w3, w3, w14
+    fmov    s27, w3                     // save y1
     fmov    w0, s23
     fmov    w2, s24
     ldr     w4, =C_CYAN
     mov     w5, #4
     bl      ui_line
+    // Soft translucent cyan gradient under Input curve
+    fmov    w0, s24
+    fmov    w1, s27
+    fmov    w2, s22                     // zeroY
+    ldr     w3, =C_CYAN
+    mov     w4, #34
+    bl      ui_area_col
 
     // 2) System (Amber)
     adrp    x10, g_ch_sys
@@ -3624,10 +4196,10 @@ render_tab0:
     cmp     w26, #10
     blt     .Lt0_cnt_ch
 .Lt0_cnt_ch_d:
-    // Card height = 224 + chipCount * 168
+    // Card height = 278 + chipCount * 168 (room for chassis thermal line + battery footer)
     mov     w9, #168
     mul     w27, w26, w9
-    add     w27, w27, #232
+    add     w27, w27, #278
 
     mov     w0, #36
     mov     w1, w20
@@ -3723,14 +4295,16 @@ render_tab0:
     mov     w5, #0
     bl      ui_text
 
-    // Field 2: details (mono sub)
+    // Field 2: details (mono sub) — up to '|' or '\n'
     mov     x10, sp
     mov     w11, #0
 .Lt0_cp2:
     ldrb    w12, [x25]
     cbz     w12, .Lt0_cp2_d
-    cmp     w12, #'\n'
+    cmp     w12, #'|'
     beq     .Lt0_cp2_s
+    cmp     w12, #'\n'
+    beq     .Lt0_cp2_d
     cmp     w11, #96
     bge     .Lt0_cp2_n
     strb    w12, [x10, w11, uxtw]
@@ -3742,13 +4316,107 @@ render_tab0:
     add     x25, x25, #1
 .Lt0_cp2_d:
     strb    wzr, [x10, w11, uxtw]
-    cbz     w11, .Lt0_chp_next
+    cbz     w11, .Lt0_cp3_go
     mov     w0, #104
     add     w1, w28, #102
     mov     x2, sp
     ldr     w3, =C_SUB
     mov     w4, #6
     mov     w5, #0
+    bl      ui_text
+
+.Lt0_cp3_go:
+    // Field 3: thermal badge text (e.g. "26.0°C" or "CPU 37°C • GPU 35°C • TPU 34°C")
+    mov     x10, sp
+    mov     w11, #0
+.Lt0_cp3:
+    ldrb    w12, [x25]
+    cbz     w12, .Lt0_cp3_d
+    cmp     w12, #'|'
+    beq     .Lt0_cp3_s
+    cmp     w12, #'\n'
+    beq     .Lt0_cp3_d
+    cmp     w11, #64
+    bge     .Lt0_cp3_n
+    strb    w12, [x10, w11, uxtw]
+    add     w11, w11, #1
+.Lt0_cp3_n:
+    add     x25, x25, #1
+    b       .Lt0_cp3
+.Lt0_cp3_s:
+    add     x25, x25, #1
+.Lt0_cp3_d:
+    strb    wzr, [x10, w11, uxtw]
+    fmov    s21, w11                    // save badge len
+
+    // Field 4: signed tempDeciC integer up to '\n' (for Emerald/Amber/Coral badge color!)
+    mov     w13, #0                     // acc
+    mov     w14, #0                     // neg
+    ldrb    w12, [x25]
+    cmp     w12, #'-'
+    bne     .Lt0_cp4
+    mov     w14, #1
+    add     x25, x25, #1
+.Lt0_cp4:
+    ldrb    w12, [x25]
+    cbz     w12, .Lt0_cp4_d
+    cmp     w12, #'\n'
+    beq     .Lt0_cp4_s
+    sub     w12, w12, #'0'
+    cmp     w12, #9
+    bhi     .Lt0_cp4_n
+    mov     w15, #10
+    madd    w13, w13, w15, w12
+.Lt0_cp4_n:
+    add     x25, x25, #1
+    b       .Lt0_cp4
+.Lt0_cp4_s:
+    add     x25, x25, #1
+.Lt0_cp4_d:
+    cbz     w14, .Lt0_cp4_pos
+    neg     w13, w13
+.Lt0_cp4_pos:
+    fmov    w11, s21
+    cbz     w11, .Lt0_chp_next
+
+    // Thermal badge color: >=440 Coral, >=380 Amber, else Emerald!
+    ldr     w15, =C_EMR
+    cmp     w13, #380
+    blt     .Lt0_tb_col_ok
+    ldr     w15, =C_AMB
+    cmp     w13, #440
+    blt     .Lt0_tb_col_ok
+    ldr     w15, =C_COR
+.Lt0_tb_col_ok:
+    fmov    s22, w15
+    mov     x0, sp
+    mov     w1, #4
+    bl      ui_measure_text
+    add     w2, w0, #34                 // badgeW
+    mov     w9, #984
+    sub     w0, w9, w2                  // right-aligned at x=984 inside chip card!
+    add     w1, w28, #14
+    mov     w3, #42
+    fmov    w15, s22
+    and     w5, w15, #0x00FFFFFF
+    mov     w6, w5
+    ldr     w9, =0x22000000
+    orr     w5, w5, w9
+    ldr     w9, =0x88000000
+    orr     w6, w6, w9
+    mov     w4, #21
+    fmov    s23, w0
+    fmov    s24, w2
+    bl      ui_rrect
+
+    fmov    w0, s23
+    fmov    w2, s24
+    add     w0, w0, w2, lsr #1
+    add     w1, w28, #20
+    mov     x2, sp
+    fmov    w3, s22
+    mov     w4, #4
+    mov     w5, #1
     bl      ui_text
 
 .Lt0_chp_next:
@@ -3759,6 +4427,21 @@ render_tab0:
     b       .Lt0_chp_lp
 
 .Lt0_bat_spec:
+    // Chassis thermal probes line ("Sondes châssis : Skin 31.2°C • Écran 30.5°C")
+    mov     w0, #16
+    bl      get_str
+    mov     x2, x0
+    ldrb    w9, [x2]
+    cbz     w9, .Lt0_bat_spec_l1
+    mov     w0, #72
+    add     w1, w28, #10
+    ldr     w3, =C_SUB
+    mov     w4, #6
+    mov     w5, #0
+    bl      ui_text
+    add     w28, w28, #44
+
+.Lt0_bat_spec_l1:
     // Battery Footer Line 1: "Li-ion • Santé: Bonne • 37.3°C"
     mov     w0, #4
     bl      get_str
@@ -3882,6 +4565,8 @@ render_tab0:
 .section .rodata
 .align 4
 .Lf_001:        .float 0.001
+.Lf_016:        .float 0.16
+.Lf_255_u:      .float 255.0
 
 .Ls_reborne:    .asciz "REBORNE"
 .Ls_sub_def:    .asciz "ARM64-ASM • Power Telemetry"
@@ -3898,7 +4583,19 @@ render_tab0:
 .Ls_dash_v:     .asciz "— V"
 .Ls_dash_mo:    .asciz "— mΩ"
 .Ls_entree:     .asciz "ENTRÉE"
-.Ls_qi_in:      .asciz "ENTRÉE QI"
+.Ls_qi_in:      .asciz "SANS-FIL"
+.Ls_conso_act:  .asciz "conso active"
+.Ls_dot_neg:    .asciz " • -"
+.Ls_actif_caps: .asciz "ACTIF"
+.Ls_buck_w:     .asciz "Buck"
+.Ls_bypass_w:   .asciz "Bypass"
+.Ls_cond_short: .asciz "Condens. 2:1"
+.Ls_bat_sp:     .asciz "Bat "
+.Ls_sys_dot:    .asciz " • Sys "
+.Ls_pert_dot:   .asciz " • Pertes "
+.Ls_bat_to_sys: .asciz "Batterie → Système "
+.Ls_in_sp:      .asciz "In "
+.Ls_sys_sp:     .asciz "Sys "
 .Ls_debr:       .asciz "Débranché"
 .Ls_batterie:   .asciz "BATTERIE"
 .Ls_systeme:    .asciz "SYSTÈME"
@@ -4025,6 +4722,7 @@ g_t_slider:     .skip 4
 g_t_sx:         .skip 4
 g_t_sy:         .skip 4
 g_t_ly:         .skip 4
+g_vel_y:        .skip 4
 g_sl_x:         .skip 4
 g_sl_w:         .skip 4
 
@@ -4034,7 +4732,7 @@ g_hits:         .skip 1280              // 64 * 20 bytes
 g_has_tel:      .skip 4
 .align 3
 g_tel:          .skip 384               // 48 * 8 bytes
-g_str_off:      .skip 64                // 16 * 4 bytes
+g_str_off:      .skip 80                // 20 * 4 bytes
 g_str:          .skip 2048
 
 g_ch_head:      .skip 4

@@ -467,16 +467,20 @@ ui_rrect:
 
 .Lrr_cap_rows:
     // 3) 4 AA corners: for cy = 0..r-1, cx = 0..r-1
-    // Distance from corner center (r - 0.5, r - 0.5):
-    //   dx = (r - 0.5) - cx, dy = (r - 0.5) - cy, dist = sqrt(dx^2 + dy^2)
-    //   outerCov = clamp((r - dist) * 255, 0..255)
-    //   if strokeCol == 0: draw fillCol with outerCov
-    //   else: innerCov = clamp((r - 2.0 - dist) * 255, 0..255)
-    //         draw fillCol with innerCov, strokeCol with (outerCov - innerCov)
+    // Integer early-out: skip d2 > (r+1)^2; burst-fill remaining [cx..r-1] when d2 < (r-3)^2!
+    sub     sp, sp, #16
+    add     w9, w24, #1
+    mul     w9, w9, w9
+    str     w9, [sp, #0]                // rOutSq = (r+1)^2
+    subs    w9, w24, #3
+    csel    w9, wzr, w9, lt
+    mul     w9, w9, w9
+    str     w9, [sp, #4]                // rInSq = max(0, r-3)^2
+
     mov     w27, #0                     // cy = 0..r-1
 .Lrr_cy_loop:
     cmp     w27, w24
-    bge     .Lrr_done
+    bge     .Lrr_pop_done
 
     // Check if BOTH top (y+cy) and bottom (y+h-1-cy) are outside clipY
     add     w9, w21, w27                // topY
@@ -490,12 +494,70 @@ ui_rrect:
     cmp     w10, w11
     blt     .Lrr_cy_next
 
+    sub     w13, w24, w27               // idy = r - cy
+    mul     w13, w13, w13
+    str     w13, [sp, #8]               // idy^2
+
     mov     w28, #0                     // cx = 0..r-1
 .Lrr_cx_loop:
     cmp     w28, w24
     bge     .Lrr_cy_next
 
-    // Compute dist = sqrt((r - 0.5 - cx)^2 + (r - 0.5 - cy)^2)
+    // Integer squared-distance test (rejects >85% of fsqrt calls!)
+    sub     w9, w24, w28                // idx = r - cx
+    ldr     w10, [sp, #8]               // idy^2
+    madd    w11, w9, w9, w10            // d2 ~= idx^2 + idy^2
+    ldr     w12, [sp, #0]               // rOutSq
+    cmp     w11, w12
+    bgt     .Lrr_cx_next                // strictly outside!
+    ldr     w12, [sp, #4]               // rInSq
+    cmp     w11, w12
+    bge     .Lrr_cx_sdf
+
+    // Strictly inside all 4 corners for remaining span [cx .. r-1] -> 4 fast NEON spans!
+    sub     w14, w24, w28               // spanW = r - cx
+    cbz     w14, .Lrr_cy_next
+    lsr     w9, w25, #24
+    cbz     w9, .Lrr_cy_next            // transparent fill -> done with this row!
+    str     w14, [sp, #12]
+    // TL span: (x + cx, y + cy, spanW, 1)
+    add     w0, w20, w28
+    add     w1, w21, w27
+    mov     w2, w14
+    mov     w3, #1
+    mov     w4, w25
+    bl      ui_fill_rect
+    // TR span: (x + w - r, y + cy, spanW, 1)
+    add     w0, w20, w22
+    sub     w0, w0, w24
+    add     w1, w21, w27
+    ldr     w2, [sp, #12]
+    mov     w3, #1
+    mov     w4, w25
+    bl      ui_fill_rect
+    // BL span: (x + cx, y + h - 1 - cy, spanW, 1)
+    add     w0, w20, w28
+    add     w1, w21, w23
+    sub     w1, w1, #1
+    sub     w1, w1, w27
+    ldr     w2, [sp, #12]
+    mov     w3, #1
+    mov     w4, w25
+    bl      ui_fill_rect
+    // BR span: (x + w - r, y + h - 1 - cy, spanW, 1)
+    add     w0, w20, w22
+    sub     w0, w0, w24
+    add     w1, w21, w23
+    sub     w1, w1, #1
+    sub     w1, w1, w27
+    ldr     w2, [sp, #12]
+    mov     w3, #1
+    mov     w4, w25
+    bl      ui_fill_rect
+    b       .Lrr_cy_next
+
+.Lrr_cx_sdf:
+    // Compute exact AA SDF only on the 3-4px corner rim!
     scvtf   s0, w24                     // r
     fmov    s1, #0.5
     fsub    s2, s0, s1                  // r - 0.5
@@ -628,6 +690,8 @@ ui_rrect:
     add     w27, w27, #1
     b       .Lrr_cy_loop
 
+.Lrr_pop_done:
+    add     sp, sp, #16
 .Lrr_done:
     ldp     x28, xzr, [sp, #80]
     ldp     x26, x27, [sp, #64]
@@ -714,11 +778,16 @@ ui_circle:
 
 // ============================================================================
 // ui_glow_ball(x19=ctx, w0=cx, w1=cy, w2=r, w3=color)
-// Glowing energy orb (soft radial halo + AA core + bright center)!
+// ui_glow_ball_alpha(x19=ctx, w0=cx, w1=cy, w2=r, w3=color, w4=alpha_0_255)
+// Glowing energy orb with soft radial halo + AA core + edgeAlpha modulation!
 // ============================================================================
 .global ui_glow_ball
 .type ui_glow_ball, %function
 ui_glow_ball:
+    mov     w4, #255
+.global ui_glow_ball_alpha
+.type ui_glow_ball_alpha, %function
+ui_glow_ball_alpha:
     stp     x29, x30, [sp, #-80]!
     mov     x29, sp
     stp     x20, x21, [sp, #16]
@@ -726,15 +795,19 @@ ui_glow_ball:
     stp     x24, x25, [sp, #48]
     stp     x26, x27, [sp, #64]
 
+    cmp     w4, #4
+    blt     .Lgb_done
     mov     w20, w0                     // cx
     mov     w21, w1                     // cy
     mov     w22, w2                     // r
-    mov     w23, w3                     // color (opaque RGB)
-    and     w23, w23, #0x00FFFFFF
-    orr     w23, w23, #0xFF000000
+    and     w23, w3, #0x00FFFFFF
+    orr     w23, w23, w4, lsl #24       // color with alpha = w4
+    mov     w27, w4                     // alpha 0..255
 
     lsl     w24, w22, #1
     add     w24, w24, #4                // haloR = 2*r + 4
+    mul     w13, w24, w24               // haloR^2
+    fmov    s7, w13
     neg     w25, w24
 .Lgb_y:
     cmp     w25, w24
@@ -745,12 +818,12 @@ ui_glow_ball:
     bgt     .Lgb_ynext
     mul     w9, w26, w26
     madd    w9, w25, w25, w9
+    fmov    w13, s7
+    cmp     w9, w13
+    bge     .Lgb_xnext                  // integer early reject!
     ucvtf   s0, w9
-    fsqrt   s0, s0                      // dist
-    scvtf   s1, w24                     // haloR
-    fcmp    s0, s1
-    bge     .Lgb_xnext
-    // falloff = (1 - dist/haloR)^2 * 110
+    fsqrt   s0, s0
+    scvtf   s1, w24
     fdiv    s2, s0, s1
     fmov    s3, #1.0
     fsub    s2, s3, s2
@@ -777,22 +850,29 @@ ui_glow_ball:
     mov     w3, w23
     bl      ui_circle
 
-    // Bright white-tinted inner highlight
+    // Bright white-tinted inner highlight modulated by w27
+    mov     w9, #204
+    mul     w9, w9, w27
+    lsr     w9, w9, #8
+    cbz     w9, .Lgb_done
     mov     w0, w20
     mov     w1, w21
     lsr     w2, w22, #1
     cmp     w2, #2
-    mov     w9, #2
-    csel    w2, w9, w2, lt
-    ldr     w3, =0xCCFFFFFF
+    mov     w10, #2
+    csel    w2, w10, w2, lt
+    ldr     w3, =0x00FFFFFF
+    orr     w3, w3, w9, lsl #24
     bl      ui_circle
 
+.Lgb_done:
     ldp     x26, x27, [sp, #64]
     ldp     x24, x25, [sp, #48]
     ldp     x22, x23, [sp, #32]
     ldp     x20, x21, [sp, #16]
     ldp     x29, x30, [sp], #80
     ret
+.size ui_glow_ball_alpha, .-ui_glow_ball_alpha
 .size ui_glow_ball, .-ui_glow_ball
 
 // ============================================================================
@@ -1283,8 +1363,16 @@ ui_ring_arc:
     cmp     w12, w11
     bge     .Larc_done
 
-    sub     sp, sp, #16
+    sub     sp, sp, #32
     str     w9, [sp, #0]                // bound
+    // Precompute integer rOutSq and rInSq to reject >75% of pixels in 3 cycles!
+    mul     w10, w9, w9
+    str     w10, [sp, #8]               // rOutSq = bound^2
+    sub     w10, w22, w23
+    subs    w10, w10, #2
+    csel    w10, wzr, w10, lt
+    mul     w10, w10, w10
+    str     w10, [sp, #12]              // rInSq = max(0, rMid - halfThick - 2)^2
 
     neg     w27, w9                     // dy = -bound..+bound
 .Larc_y:
@@ -1299,15 +1387,26 @@ ui_ring_arc:
     cmp     w10, w11
     bge     .Larc_pop_done
 
+    mul     w12, w27, w27
+    str     w12, [sp, #16]              // dy^2
+
     neg     w28, w9                     // dx = -bound..+bound
 .Larc_x:
     ldr     w9, [sp, #0]
     cmp     w28, w9
     bgt     .Larc_ynext
 
-    // Radial SDF: dist = sqrt(dx^2 + dy^2), err = |dist - rMid|
-    mul     w10, w28, w28
-    madd    w10, w27, w27, w10
+    // Fast integer radial reject before any FP / fsqrt / atan2!
+    ldr     w12, [sp, #16]              // dy^2
+    madd    w10, w28, w28, w12          // r2 = dx^2 + dy^2
+    ldr     w11, [sp, #8]               // rOutSq
+    cmp     w10, w11
+    bgt     .Larc_xnext
+    ldr     w11, [sp, #12]              // rInSq
+    cmp     w10, w11
+    blt     .Larc_xnext
+
+    // Radial SDF: dist = sqrt(r2), err = |dist - rMid|
     ucvtf   s0, w10
     fsqrt   s0, s0                      // dist
     scvtf   s1, w22                     // rMid
@@ -1373,7 +1472,7 @@ ui_ring_arc:
     b       .Larc_y
 
 .Larc_pop_done:
-    add     sp, sp, #16
+    add     sp, sp, #32
 .Larc_done:
     ldp     x28, xzr, [sp, #80]
     ldp     x26, x27, [sp, #64]

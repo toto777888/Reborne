@@ -18,6 +18,7 @@ import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.view.Choreographer;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -48,6 +49,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private final StringBuilder strBuilder = new StringBuilder(1024);
 
     private volatile boolean active, surfaceReady, pendingElevReset, hasFlow;
+    private volatile boolean vsyncScheduled, vsyncDirty, flinging, renderBusy;
     private volatile int pollGen, activeTab, histRangeIdx, histMode, topInsetPx, botInsetPx;
     private boolean amoled, flowDetailed, showSettings, pendingOverlay;
     private int overlayAlpha = 90;
@@ -139,26 +141,68 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
 
     private void requestRender() {
         if (!surfaceReady || renderH == null) return;
-        renderH.removeCallbacks(renderOnce);
+        if (renderBusy) { vsyncDirty = true; return; }
+        renderBusy = true;
         renderH.post(renderOnce);
     }
 
     private final Runnable renderOnce = new Runnable() {
         @Override public void run() {
-            if (surfaceReady) NativeCore.nativeUiRender(phaseMilli);
+            try {
+                if (surfaceReady) NativeCore.nativeUiRender(phaseMilli);
+            } finally {
+                renderBusy = false;
+                if (vsyncDirty && surfaceReady && !vsyncScheduled) {
+                    vsyncDirty = false;
+                    renderBusy = true;
+                    renderH.post(this);
+                }
+            }
         }
     };
 
-    // Eco 6 FPS energy-particle ticker (ONLY when Tab 0 visible & power flow active — 0 FPS when idle!)
+    private void scheduleVsync() {
+        if (!active || !surfaceReady) return;
+        vsyncDirty = true;
+        if (!vsyncScheduled) {
+            vsyncScheduled = true;
+            Choreographer.getInstance().postFrameCallback(vsyncCb);
+        }
+    }
+
+    private final Choreographer.FrameCallback vsyncCb = new Choreographer.FrameCallback() {
+        @Override public void doFrame(long frameTimeNanos) {
+            vsyncScheduled = false;
+            if (!active || !surfaceReady) { flinging = false; vsyncDirty = false; return; }
+            if (flinging) {
+                if (NativeCore.nativeUiTickFling() == 0) flinging = false;
+                vsyncDirty = true;
+            }
+            if (vsyncDirty && !renderBusy) {
+                vsyncDirty = false;
+                renderBusy = true;
+                renderH.post(renderOnce);
+            }
+            if (flinging || vsyncDirty) {
+                vsyncScheduled = true;
+                Choreographer.getInstance().postFrameCallback(this);
+            }
+        }
+    };
+
+    // Eco 10 FPS energy-particle ticker (ONLY when Tab 0 visible & power flow active — 0 FPS when idle!)
     private final Runnable animTick = new Runnable() {
         @Override public void run() {
             if (!active || !surfaceReady || activeTab != 0 || showSettings || !hasFlow) return;
             long now = SystemClock.uptimeMillis();
-            int dt = lastAnimMs == 0 ? 166 : (int) Math.min(250L, now - lastAnimMs);
+            int dt = lastAnimMs == 0 ? 100 : (int) Math.min(250L, now - lastAnimMs);
             lastAnimMs = now;
             phaseMilli = (phaseMilli + (dt * 55) / 100) % 1000;
-            NativeCore.nativeUiRender(phaseMilli);
-            renderH.postDelayed(this, 166L);
+            if (!flinging && !renderBusy) {
+                renderBusy = true;
+                try { NativeCore.nativeUiRender(phaseMilli); } finally { renderBusy = false; }
+            }
+            renderH.postDelayed(this, 100L);
         }
     };
 
@@ -167,7 +211,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         renderH.removeCallbacks(animTick);
         if (active && surfaceReady && activeTab == 0 && !showSettings && hasFlow) {
             lastAnimMs = SystemClock.uptimeMillis();
-            renderH.postDelayed(animTick, 166L);
+            renderH.postDelayed(animTick, 100L);
         }
     }
 
@@ -278,9 +322,15 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
             case 24: pinWidget(WidgetMiniProvider.class); break;
             case 25: pinWidget(WidgetFullProvider.class); break;
             case 26:
-                requestRender();
+                flinging = false;
+                scheduleVsync();
+                break;
+            case 28:
+                flinging = true;
+                scheduleVsync();
                 break;
             case 27:
+                flinging = false;
                 showSettings = !showSettings;
                 pushPrefs();
                 requestRender();
@@ -310,6 +360,9 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     @Override
     protected void onPause() {
         active = false;
+        flinging = false;
+        vsyncScheduled = false;
+        Choreographer.getInstance().removeFrameCallback(vsyncCb);
         pollGen++;
         if (pollH != null) pollH.removeCallbacksAndMessages(null);
         if (renderH != null) renderH.removeCallbacks(animTick);
@@ -465,14 +518,36 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
             else if (rl.contains("soc")) soc = m;
 
             String tmp = "";
-            if ((rl.contains("buck") || rl.contains("tcpc")) && !Float.isNaN(s.tempPmicC)) tmp = Fmt.f1(s.tempPmicC) + "°C";
-            else if (rl.contains("direct") && !Float.isNaN(s.tempPumpC)) tmp = Fmt.f1(s.tempPumpC) + "°C";
-            else if (rl.contains("sans-fil") && !Float.isNaN(s.tempQiC)) tmp = Fmt.f1(s.tempQiC) + "°C";
-            else if (rl.contains("fuel")) tmp = Fmt.d1(s.tempDeciC) + "°C";
-            else if (rl.contains("soc") && !Float.isNaN(s.tempCpuC)) tmp = "CPU " + Math.round(s.tempCpuC) + "°C";
+            int tmpDeci = -9999;
+            if ((rl.contains("buck") || rl.contains("usb-c") || rl.contains("tcpc")) && !Float.isNaN(s.tempPmicC)) {
+                tmp = Fmt.f1(s.tempPmicC) + "°C"; tmpDeci = Math.round(s.tempPmicC * 10f);
+            } else if ((rl.contains("direct") || rl.contains("pps") || rl.contains("pompe")) && !Float.isNaN(s.tempPumpC)) {
+                tmp = Fmt.f1(s.tempPumpC) + "°C"; tmpDeci = Math.round(s.tempPumpC * 10f);
+            } else if ((rl.contains("sans-fil") || rl.contains("wlc")) && !Float.isNaN(s.tempQiC)) {
+                tmp = Fmt.f1(s.tempQiC) + "°C"; tmpDeci = Math.round(s.tempQiC * 10f);
+            } else if (rl.contains("fuel") || rl.contains("jauge")) {
+                if (s.tempDeciC != 0) { tmp = Fmt.d1(s.tempDeciC) + "°C"; tmpDeci = s.tempDeciC; }
+            } else if (rl.contains("soc") || rl.contains("plateforme")) {
+                StringBuilder sb = new StringBuilder();
+                float mx = -999f;
+                if (!Float.isNaN(s.tempCpuC)) { sb.append("CPU ").append(Math.round(s.tempCpuC)).append("°C"); mx = s.tempCpuC; }
+                if (!Float.isNaN(s.tempGpuC)) { if (sb.length() > 0) sb.append(" • "); sb.append("GPU ").append(Math.round(s.tempGpuC)).append("°C"); mx = Math.max(mx, s.tempGpuC); }
+                if (!Float.isNaN(s.tempTpuC)) { if (sb.length() > 0) sb.append(" • "); sb.append("TPU ").append(Math.round(s.tempTpuC)).append("°C"); }
+                if (sb.length() > 0) { tmp = sb.toString(); tmpDeci = Math.round(mx * 10f); }
+            }
             String det = c.details == null ? "" : c.details;
-            if (!tmp.isEmpty()) det = det.isEmpty() ? tmp : (det + " • " + tmp);
-            chipsSb.append(c.role).append('|').append(c.model).append('|').append(det).append('\n');
+            chipsSb.append(c.role).append('|').append(c.model).append('|').append(det)
+                   .append('|').append(tmp).append('|').append(tmpDeci).append('\n');
+        }
+
+        StringBuilder chassisSb = new StringBuilder();
+        if (!Float.isNaN(s.tempSkinC) || !Float.isNaN(s.tempDispC)) {
+            chassisSb.append("Sondes châssis : ");
+            if (!Float.isNaN(s.tempSkinC)) chassisSb.append("Skin ").append(Fmt.f1(s.tempSkinC)).append("°C");
+            if (!Float.isNaN(s.tempDispC)) {
+                if (!Float.isNaN(s.tempSkinC)) chassisSb.append(" • ");
+                chassisSb.append("Écran ").append(Fmt.f1(s.tempDispC)).append("°C");
+            }
         }
 
         strBuilder.setLength(0);
@@ -481,13 +556,14 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                   .append(s.throttleReason == null ? "" : s.throttleReason).append('\0') // 2
                   .append(s.statusStr).append('\0')                                    // 3
                   .append(s.techStr).append(" • Santé: ").append(s.healthStr).append('\0') // 4
-                  .append(joinPipe(s.protocolBadges)).append('\0')                     // 5 (pipe-delimited chips)
+                  .append(joinPipe(s.protocolBadges)).append('\0')                     // 5
                   .append(s.pdProfiles.isEmpty() ? "" : ("PDO: " + join(s.pdProfiles))).append('\0') // 6
                   .append(tcpc).append('\0').append(buck).append('\0').append(pump).append('\0')     // 7..9
                   .append(fg).append('\0').append(soc).append('\0').append(wlcC).append('\0')        // 10..12
                   .append(chipsSb).append('\0')                                        // 13
                   .append(AdbBridge.ADB_COMMAND).append('\0')                          // 14
-                  .append(NativeCore.getArchBadge()).append(" • Power Telemetry").append('\0'); // 15
+                  .append(NativeCore.getArchBadge()).append(" • Power Telemetry").append('\0') // 15
+                  .append(chassisSb).append('\0');                                     // 16
 
         NativeCore.nativeUiUpdateTelemetry(telBuf, strBuilder.toString().getBytes(StandardCharsets.UTF_8));
     }

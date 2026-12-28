@@ -24,6 +24,7 @@
 .equ C_AMB,        0xFF0B9EF5
 .equ C_COR,        0xFF5E3FF4
 .equ C_VIO,        0xFFF755A8
+.equ C_LIME,       0xFF16CC84
 .equ C_BLUE,       0xFFF6823B
 .equ C_INDIGO,     0xFFF16663
 .equ C_PINK,       0xFF9948EC
@@ -196,9 +197,11 @@ render_tab1:
     ldr     w6, =C_TRACK
     bl      ui_ring_arc
 
+    // 100% Closed 360° Donut: track cumulative mW so sum of sweeps ALWAYS equals 360° exact!
     cbz     x24, .Lt1_donut_txt
-    mov     w25, #-90                   // startDeg
+    mov     w25, #-90                   // curDeg (-90 .. +270)
     mov     w26, #0                     // idx 0..7
+    mov     x28, #0                     // cumMw
     adrp    x27, .Lsub_colors
     add     x27, x27, :lo12:.Lsub_colors
 .Lt1_dseg:
@@ -208,11 +211,18 @@ render_tab1:
     ldr     x10, [x22, w9, uxtw #3]
     cmp     x10, #1
     blt     .Lt1_dnext
+    add     x28, x28, x10               // cumMw += mw
+    // endDeg = -90 + (cumMw * 360 + total/2) / total (clamped to 270)
     mov     x11, #360
-    mul     x10, x10, x11
-    udiv    x10, x10, x24
-    cmp     x10, #3
-    blt     .Lt1_dnext
+    mul     x12, x28, x11
+    add     x12, x12, x24, lsr #1
+    udiv    x12, x12, x24
+    sub     w12, w12, #90
+    cmp     w12, #270
+    mov     w13, #270
+    csel    w12, w13, w12, gt           // endDeg <= 270
+    subs    w10, w12, w25               // sweepDeg = endDeg - curDeg
+    ble     .Lt1_dnext
     mov     w0, #232
     add     w1, w20, #296
     mov     w2, #140
@@ -220,10 +230,9 @@ render_tab1:
     mov     w4, w25
     mov     w5, w10
     ldr     w6, [x27, w26, uxtw #2]
-    fmov    s20, w10
+    fmov    s20, w12                    // save endDeg
     bl      ui_ring_arc
-    fmov    w10, s20
-    add     w25, w25, w10
+    fmov    w25, s20                    // curDeg = endDeg
 .Lt1_dnext:
     add     w26, w26, #1
     b       .Lt1_dseg
@@ -614,42 +623,92 @@ render_tab1:
     mov     w6, #13
     bl      ui_pill
 
-    // Legend row (y+244)
+    // Legend row WITH LIVE INSTANTANEOUS VALUES (y+244)
+    adrp    x9, g_h_cnt
+    ldr     w26, [x9, :lo12:g_h_cnt]
+    adrp    x27, g_h_flat
+    add     x27, x27, :lo12:g_h_flat
+
     cbnz    w25, .Lt1_leg_12
-    mov     w0, #166
+    // Mode 0: "In 3.7W   Bat +2.3W   Sys 1.0W" (from last history point or live telemetry)
+    cmp     w26, #1
+    blt     .Lt1_l0_tel
+    sub     w9, w26, #1
+    mov     w10, #48
+    mul     w9, w9, w10
+    add     x11, x27, w9, uxtw
+    ldr     w12, [x11, #4]              // last pInMw
+    ldr     w13, [x11, #8]              // last pBatMw (signed)
+    ldr     w14, [x11, #12]             // last pSysMw
+    b       .Lt1_l0_dr
+.Lt1_l0_tel:
+    ldr     x12, [x22, #24]
+    ldr     x13, [x22, #96]
+    ldr     x14, [x22, #128]
+.Lt1_l0_dr:
+    fmov    s20, w12
+    fmov    s21, w13
+    fmov    s22, w14
+
+    mov     w0, #160
     add     w1, w20, #258
     mov     w2, #9
     ldr     w3, =C_CYAN
     bl      ui_circle
-    mov     w0, #186
+    mov     x0, sp
+    adr     x1, .Ls1_in_sp
+    bl      fmt_str
+    fmov    w9, s20
+    sxtw    x1, w9
+    mov     w2, #0
+    bl      fmt_watts
+    mov     w0, #178
     add     w1, w20, #242
-    adr     x2, .Ls1_l_in
+    mov     x2, sp
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
     bl      ui_text
 
-    mov     w0, #344
+    fmov    w9, s21
+    cmp     w9, #-50
+    ldr     w3, =C_EMR
+    ldr     w10, =C_COR
+    csel    w3, w10, w3, lt
+    mov     w0, #432
     add     w1, w20, #258
     mov     w2, #9
-    ldr     w3, =C_EMR
     bl      ui_circle
-    mov     w0, #364
+    mov     x0, sp
+    adr     x1, .Ls1_bat_sp
+    bl      fmt_str
+    fmov    w9, s21
+    sxtw    x1, w9
+    mov     w2, #1
+    bl      fmt_watts
+    mov     w0, #450
     add     w1, w20, #242
-    adr     x2, .Ls1_l_bat
+    mov     x2, sp
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
     bl      ui_text
 
-    mov     w0, #668
+    mov     w0, #740
     add     w1, w20, #258
     mov     w2, #9
     ldr     w3, =C_AMB
     bl      ui_circle
-    mov     w0, #688
+    mov     x0, sp
+    adr     x1, .Ls1_sys_sp
+    bl      fmt_str
+    fmov    w9, s22
+    sxtw    x1, w9
+    mov     w2, #0
+    bl      fmt_watts
+    mov     w0, #758
     add     w1, w20, #242
-    adr     x2, .Ls1_l_sys
+    mov     x2, sp
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
@@ -659,9 +718,67 @@ render_tab1:
 .Lt1_leg_12:
     cmp     w25, #1
     bne     .Lt1_leg_2
-    mov     w0, #152
+    // Mode 1: 5 colored dots (Écran, CPU, Modem, WiFi Lime, Autre)
+    mov     w0, #160
+    add     w1, w20, #258
+    mov     w2, #8
+    ldr     w3, =C_CYAN
+    bl      ui_circle
+    mov     w0, #176
     add     w1, w20, #242
-    adr     x2, .Ls1_l_sub
+    adr     x2, .Ln0
+    ldr     w3, =C_SUB
+    mov     w4, #4
+    mov     w5, #0
+    bl      ui_text
+
+    mov     w0, #326
+    add     w1, w20, #258
+    mov     w2, #8
+    ldr     w3, =C_AMB
+    bl      ui_circle
+    mov     w0, #342
+    add     w1, w20, #242
+    adr     x2, .Ls1_cpu_s
+    ldr     w3, =C_SUB
+    mov     w4, #4
+    mov     w5, #0
+    bl      ui_text
+
+    mov     w0, #470
+    add     w1, w20, #258
+    mov     w2, #8
+    ldr     w3, =C_COR
+    bl      ui_circle
+    mov     w0, #486
+    add     w1, w20, #242
+    adr     x2, .Ls1_mod_s
+    ldr     w3, =C_SUB
+    mov     w4, #4
+    mov     w5, #0
+    bl      ui_text
+
+    mov     w0, #658
+    add     w1, w20, #258
+    mov     w2, #8
+    ldr     w3, =C_LIME
+    bl      ui_circle
+    mov     w0, #674
+    add     w1, w20, #242
+    adr     x2, .Ln3
+    ldr     w3, =C_SUB
+    mov     w4, #4
+    mov     w5, #0
+    bl      ui_text
+
+    mov     w0, #818
+    add     w1, w20, #258
+    mov     w2, #8
+    ldr     w3, =C_VIO
+    bl      ui_circle
+    mov     w0, #834
+    add     w1, w20, #242
+    adr     x2, .Ls1_aut_s
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
@@ -669,26 +786,64 @@ render_tab1:
     b       .Lt1_hplot
 
 .Lt1_leg_2:
+    // Mode 2: Live "Bat 84%   Temp 24.7°C"
+    cmp     w26, #1
+    blt     .Lt1_l2_tel
+    sub     w9, w26, #1
+    mov     w10, #48
+    mul     w9, w9, w10
+    add     x11, x27, w9, uxtw
+    ldr     w12, [x11, #36]             // soc
+    ldr     w13, [x11, #40]             // tempDeciC
+    b       .Lt1_l2_dr
+.Lt1_l2_tel:
+    ldr     x12, [x22, #176]
+    ldr     x13, [x22, #184]
+.Lt1_l2_dr:
+    fmov    s20, w12
+    fmov    s21, w13
+
     mov     w0, #166
     add     w1, w20, #258
     mov     w2, #9
     ldr     w3, =C_EMR
     bl      ui_circle
+    mov     x0, sp
+    adr     x1, .Ls1_bat_sp
+    bl      fmt_str
+    fmov    w9, s20
+    sxtw    x1, w9
+    mov     w2, #0
+    bl      fmt_int
+    mov     w9, #'%'
+    strb    w9, [x0], #1
+    strb    wzr, [x0]
     mov     w0, #186
     add     w1, w20, #242
-    adr     x2, .Ls1_l_soc
+    mov     x2, sp
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
     bl      ui_text
+
     mov     w0, #464
     add     w1, w20, #258
     mov     w2, #9
     ldr     w3, =C_COR
     bl      ui_circle
+    mov     x0, sp
+    adr     x1, .Ls1_tmp_sp
+    bl      fmt_str
+    fmov    w9, s21
+    sxtw    x1, w9
+    mov     w2, #1
+    mov     w3, #0
+    bl      fmt_dec
+    adr     x1, .Ls1_degc
+    bl      fmt_str
     mov     w0, #484
     add     w1, w20, #242
-    adr     x2, .Ls1_l_tmp
+    mov     x2, sp
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
@@ -1038,7 +1193,7 @@ render_tab1:
     mov     w5, #4
     bl      ui_line
 
-    // 3) Battery signed (Emerald >= 0, Coral < 0)
+    // 3) Battery signed (Emerald >= 0, Coral < 0 + downward Coral gradient fill below 0W!)
     fmov    w9, s23
     mov     w10, #48
     sub     w11, w9, #1
@@ -1064,10 +1219,20 @@ render_tab1:
     sdiv    w15, w15, w16
     add     w3, w20, #298
     add     w3, w3, w15
+    fmov    s26, w3                     // save yBat1
     fmov    w0, s24
     fmov    w2, s25
     mov     w5, #4
     bl      ui_line
+    // Downward Coral fill below 0W when discharging!
+    fmov    w1, s27                     // zeroY
+    fmov    w2, s26                     // yBat1
+    cmp     w2, w1
+    ble     .Lt1_m0_next
+    fmov    w0, s25
+    ldr     w3, =C_COR
+    mov     w4, #42
+    bl      ui_area_col
 
 .Lt1_m0_next:
     fmov    w9, s23
@@ -1211,11 +1376,11 @@ render_tab1:
     fmov    s23, w9
     b       .Lt1_m1_lp
 
-    // ---- MODE 2: BATTERY % & °C ----
+    // ---- MODE 2: BATTERY % (LEFT) & TEMP °C (RIGHT 0..60°C) ----
 .Lt1_hm_bat:
     mov     w0, #152
     add     w1, w20, #298
-    mov     w2, #848
+    mov     w2, #780
     mov     w3, #2
     ldr     w4, =C_GRID
     bl      ui_fill_rect
@@ -1226,10 +1391,17 @@ render_tab1:
     mov     w4, #4
     mov     w5, #2
     bl      ui_text
+    mov     w0, #944
+    add     w1, w20, #284
+    adr     x2, .Ls1_60d
+    ldr     w3, =C_COR
+    mov     w4, #4
+    mov     w5, #0
+    bl      ui_text
 
     mov     w0, #152
     add     w1, w20, #472
-    mov     w2, #848
+    mov     w2, #780
     mov     w3, #2
     ldr     w4, =C_GRID
     bl      ui_fill_rect
@@ -1240,10 +1412,17 @@ render_tab1:
     mov     w4, #4
     mov     w5, #2
     bl      ui_text
+    mov     w0, #944
+    add     w1, w20, #458
+    adr     x2, .Ls1_30d
+    ldr     w3, =C_COR
+    mov     w4, #4
+    mov     w5, #0
+    bl      ui_text
 
     mov     w0, #152
     add     w1, w20, #646
-    mov     w2, #848
+    mov     w2, #780
     mov     w3, #2
     ldr     w4, =C_GRID
     bl      ui_fill_rect
@@ -1253,6 +1432,13 @@ render_tab1:
     ldr     w3, =C_EMR
     mov     w4, #4
     mov     w5, #2
+    bl      ui_text
+    mov     w0, #944
+    add     w1, w20, #632
+    adr     x2, .Ls1_0d
+    ldr     w3, =C_COR
+    mov     w4, #4
+    mov     w5, #0
     bl      ui_text
 
     cmp     w26, #2
@@ -1283,7 +1469,7 @@ render_tab1:
 
     fmov    w10, s20
     sub     w14, w14, w10
-    mov     w11, #848
+    mov     w11, #780
     mul     w14, w14, w11
     sdiv    w14, w14, w17
     add     w14, w14, #152
@@ -1294,7 +1480,7 @@ render_tab1:
     fmov    s24, w14
     fmov    s25, w15
 
-    // SOC (Emerald, offset +36)
+    // SOC (Emerald, 0..100%, offset +36)
     ldr     w16, [x12, #36]
     ldr     w17, [x13, #36]
     mov     w10, #100
@@ -1315,7 +1501,7 @@ render_tab1:
     mov     w5, #4
     bl      ui_line
 
-    // Temp (Coral, 15..55°C, offset +40)
+    // Temp (Coral, 0..60°C = 0..600 deci°C matching right axis!, offset +40)
     fmov    w9, s23
     mov     w10, #48
     sub     w11, w9, #1
@@ -1325,12 +1511,11 @@ render_tab1:
     add     x13, x27, w11, uxtw
     ldr     w16, [x12, #40]
     ldr     w17, [x13, #40]
-    mov     w10, #550
+    mov     w10, #600
     sub     w16, w10, w16
     mov     w11, #348
     mul     w16, w16, w11
-    mov     w12, #400
-    sdiv    w16, w16, w12
+    sdiv    w16, w16, w10
     cmp     w16, #0
     csel    w16, wzr, w16, lt
     cmp     w16, #348
@@ -1339,7 +1524,7 @@ render_tab1:
     add     w1, w1, w16
     sub     w17, w10, w17
     mul     w17, w17, w11
-    sdiv    w17, w17, w12
+    sdiv    w17, w17, w10
     cmp     w17, #0
     csel    w17, wzr, w17, lt
     cmp     w17, #348
@@ -2084,9 +2269,9 @@ render_settings_modal:
 .section .rodata
 .align 2
 .Lsub_colors:
-    .word C_CYAN, C_AMB, C_COR, C_BLUE, C_INDIGO, C_PINK, C_EMR, C_VIO
+    .word C_CYAN, C_AMB, C_COR, C_LIME, C_BLUE, C_PINK, C_EMR, C_VIO
 .Lsub_st_col:
-    .word C_CYAN, C_AMB, C_COR, C_BLUE, C_VIO
+    .word C_CYAN, C_AMB, C_COR, C_LIME, C_VIO
 
 .Lsub_names_off:
     .word .Ln0-.Lsub_names_base, .Ln1-.Lsub_names_base, .Ln2-.Lsub_names_base, .Ln3-.Lsub_names_base
@@ -2124,12 +2309,17 @@ render_settings_modal:
 .Ls1_mpow:      .asciz "Puissance (W)"
 .Ls1_mcmp:      .asciz "Composants"
 .Ls1_mbat:      .asciz "Batterie %/°C"
-.Ls1_l_in:      .asciz "Entrée"
-.Ls1_l_bat:     .asciz "Bat + / − (Corail)"
-.Ls1_l_sys:     .asciz "Système"
-.Ls1_l_sub:     .asciz "Écran (Cyan)  •  CPU (Ambre)  •  Modem (Corail)  •  Wi-Fi (Bleu)"
-.Ls1_l_soc:     .asciz "Batterie (%)"
-.Ls1_l_tmp:     .asciz "Température (°C)"
+.Ls1_in_sp:     .asciz "In "
+.Ls1_bat_sp:    .asciz "Bat "
+.Ls1_sys_sp:    .asciz "Sys "
+.Ls1_tmp_sp:    .asciz "Temp "
+.Ls1_degc:      .asciz "°C"
+.Ls1_cpu_s:     .asciz "CPU"
+.Ls1_mod_s:     .asciz "Modem"
+.Ls1_aut_s:     .asciz "Autre"
+.Ls1_60d:       .asciz "60°"
+.Ls1_30d:       .asciz "30°"
+.Ls1_0d:        .asciz "0°"
 .Ls1_collect:   .asciz "Collecte de l'historique en cours…"
 .Ls1_0w:        .asciz "0W"
 .Ls1_100p:      .asciz "100%"

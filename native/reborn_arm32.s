@@ -537,6 +537,7 @@ Java_com_reborn_power_NativeCore_nativeEstimateSubsystems:
 .global Java_com_reborn_power_NativeCore_nativeUiUpdateConso
 .global Java_com_reborn_power_NativeCore_nativeUiRender
 .global Java_com_reborn_power_NativeCore_nativeUiTouch
+.global Java_com_reborn_power_NativeCore_nativeUiTickFling
 Java_com_reborn_power_NativeCore_nativeUiSetFontAtlas:
 Java_com_reborn_power_NativeCore_nativeUiSetSurface:
 Java_com_reborn_power_NativeCore_nativeUiSetPrefs:
@@ -545,6 +546,7 @@ Java_com_reborn_power_NativeCore_nativeUiUpdateHistory:
 Java_com_reborn_power_NativeCore_nativeUiUpdateConso:
 Java_com_reborn_power_NativeCore_nativeUiRender:
 Java_com_reborn_power_NativeCore_nativeUiTouch:
+Java_com_reborn_power_NativeCore_nativeUiTickFling:
     mov     r0, #0
     bx      lr
 
