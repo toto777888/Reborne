@@ -434,7 +434,7 @@ render_tab1:
     bl      fmt_str
     add     w0, w25, #432
     fmov    w1, s21
-    add     w1, w1, #42
+    add     w1, w1, #22
     mov     x2, sp
     mov     w3, w28
     mov     w4, #2
