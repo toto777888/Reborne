@@ -1053,7 +1053,8 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     cbnz    w0, .Lr_exit
 
     mov     x19, sp
-    ldr     x9, [sp, #72]               // buf.bits
+    ldr     x9, [sp, #64]               // buf.bits (ANativeWindow_Buffer offset +16 -> 48+16=64!)
+    cbz     x9, .Lr_unlock
     str     x9, [x19, #0]
     ldr     w9, [sp, #48]               // width (1080)
     str     w9, [x19, #8]
@@ -1310,6 +1311,7 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     adrp    x10, g_hit_cnt
     str     w9, [x10, :lo12:g_hit_cnt]
 
+.Lr_unlock:
     mov     x0, x20
     bl      ANativeWindow_unlockAndPost
 
