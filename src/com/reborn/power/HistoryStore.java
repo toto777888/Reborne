@@ -44,6 +44,12 @@ public final class HistoryStore {
         if (s == null) return;
         long now = System.currentTimeMillis();
         if (bucketStartMs == 0L) { bucketStartMs = now; lastPlugged = s.plugged; }
+        // If process slept / paused > 2 min since previous bucket start, flush stale bucket at its own time first!
+        if (samples > 0 && now - bucketStartMs > 120_000L) {
+            flushBucket(bucketStartMs + 60_000L);
+            bucketStartMs = now;
+            lastPlugged = s.plugged;
+        }
         if (s.plugged != lastPlugged && samples > 0) { flushBucket(now); lastPlugged = s.plugged; }
 
         sumInMw += Math.max(0L, s.pInMw);
@@ -64,6 +70,13 @@ public final class HistoryStore {
 
         if (now - bucketStartMs >= (hadFirstFlush ? 60_000L : 4_000L)) {
             flushBucket(now);
+            hadFirstFlush = true;
+        }
+    }
+
+    public synchronized void flushNow() {
+        if (samples > 0) {
+            flushBucket(System.currentTimeMillis());
             hadFirstFlush = true;
         }
     }

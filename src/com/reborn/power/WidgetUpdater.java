@@ -23,12 +23,14 @@ public final class WidgetUpdater {
                 PowerCollector pc = new PowerCollector(ctx);
                 try {
                     snap = pc.sample();
+                    HistoryStore.get(ctx).flushNow();
                     RebornPrefs.cacheSnapshot(ctx, snap);
                 } finally {
                     pc.close();
                 }
             }
         }
+        HistoryJobService.ensureScheduled(ctx);
         AppWidgetManager awm = AppWidgetManager.getInstance(ctx);
         if (awm == null) return;
 

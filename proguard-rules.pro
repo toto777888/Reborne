@@ -13,6 +13,7 @@
 -keep public class com.reborn.power.MainActivity
 -keep public class com.reborn.power.MonitorService
 -keep public class com.reborn.power.OverlayService
+-keep public class com.reborn.power.HistoryJobService
 -keep public class com.reborn.power.RebornShizukuProvider
 -keep public class com.reborn.power.WidgetMiniProvider
 -keep public class com.reborn.power.WidgetFullProvider

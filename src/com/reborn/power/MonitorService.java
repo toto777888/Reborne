@@ -5,7 +5,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -25,6 +28,26 @@ public final class MonitorService extends Service {
     private PowerCollector collector;
     private NotificationManager nm;
     private long lastCacheMs = 0L;
+    private long lastPassiveMs = 0L;
+    private boolean rxRegistered = false;
+
+    private final BroadcastReceiver batRx = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!running || handler == null) return;
+            long now = System.currentTimeMillis();
+            if (now - lastPassiveMs < 30_000L) return;
+            lastPassiveMs = now;
+            handler.post(new Runnable() {
+                @Override public void run() {
+                    if (!running || collector == null) return;
+                    try {
+                        collector.sample();
+                        HistoryStore.get(MonitorService.this).flushNow();
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
+    };
 
     public static boolean isRunning() { return running; }
 
@@ -42,6 +65,10 @@ public final class MonitorService extends Service {
         worker = new HandlerThread("reborn-notif", android.os.Process.THREAD_PRIORITY_BACKGROUND);
         worker.start();
         handler = new Handler(worker.getLooper());
+        try {
+            registerReceiver(batRx, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            rxRegistered = true;
+        } catch (Throwable ignored) {}
     }
 
     @Override
@@ -97,6 +124,11 @@ public final class MonitorService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (rxRegistered) {
+            rxRegistered = false;
+            try { unregisterReceiver(batRx); } catch (Throwable ignored) {}
+        }
+        HistoryStore.get(this).flushNow();
         if (handler != null) handler.removeCallbacksAndMessages(null);
         if (worker != null) worker.quitSafely();
         if (collector != null) collector.close();

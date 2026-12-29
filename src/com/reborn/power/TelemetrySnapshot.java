@@ -67,6 +67,11 @@ public final class TelemetrySnapshot {
     public long pLossMw = -1;
     public long effPmicPermille = -1; // 0..1000
     public long effGlobalPermille = -1; // 0..1000
+    // Per-converter split when Direct Charge Pump (2:1 PPS) runs alongside NVDC Buck
+    public long pLossBuckMw = -1;
+    public long effBuckPermille = -1;
+    public long pLossPumpMw = -1;
+    public long effPumpPermille = -1;
 
     public boolean isEffPmicEstimated() {
         return effPmicPermille >= 0 && (!hasBuckOutput || pInEstimated);

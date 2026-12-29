@@ -810,7 +810,7 @@ Java_com_reborn_power_NativeCore_nativeUiUpdateTelemetry:
     mov     x0, x19
     mov     x1, x20
     mov     w2, #0
-    mov     w3, #52
+    mov     w3, #56
     blr     x9
 
     adrp    x9, g_has_tel
@@ -3224,6 +3224,9 @@ render_tab0:
     bl      fmt_str
     b       .Lt0_bk_m_dr
 .Lt0_dc_bkv_on:
+    // In Direct PPS mode (2:1 Charge Pump active), PMIC Buck ONLY supplies V_SYS -> show Buck-only η & loss!
+    tst     x23, #2048
+    bne     .Lt0_dc_bkv_pps
     ldr     x9, [x22, #160]
     cmp     x9, #0
     blt     .Lt0_bk_act
@@ -3250,6 +3253,30 @@ render_tab0:
     csel    x1, x10, x1, ne
     bl      fmt_str
     ldr     x1, [x22, #152]
+    mov     w2, #0
+    bl      fmt_watts
+    b       .Lt0_bk_m_dr
+.Lt0_dc_bkv_pps:
+    ldr     x9, [x22, #424]             // tel[53] = effBuckPermille (V_SYS Buck only!)
+    cmp     x9, #0
+    blt     .Lt0_bk_act
+    adr     x1, .Ls_eta_sp
+    bl      fmt_str
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+    ldr     x1, [x22, #424]
+    mov     w2, #1
+    mov     w3, #0
+    bl      fmt_dec
+    mov     w9, #'%'
+    strb    w9, [x0], #1
+    strb    wzr, [x0]
+    ldr     x9, [x22, #416]             // tel[52] = pLossBuckMw (V_SYS Buck loss only!)
+    cmp     x9, #0
+    blt     .Lt0_bk_m_dr
+    adr     x1, .Ls_dot_tneg
+    bl      fmt_str
+    ldr     x1, [x22, #416]
     mov     w2, #0
     bl      fmt_watts
     b       .Lt0_bk_m_dr
@@ -3347,21 +3374,52 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Status: ACTIF (2:1) / ACTIF (HV) / EN VEILLE
-    mov     w0, #784
-    add     w1, w20, #414
+    // Status: "η ~97.0% • ~-0.56 W" when 2:1 Pump active, else ACTIF (2:1) / ACTIF (HV) / EN VEILLE
     ldr     w9, [sp, #248]
     cbz     w9, .Lt0_dc_rv_off
     tst     x23, #0x40000
+    beq     .Lt0_dc_rv_hv
+    ldr     x10, [x22, #440]            // tel[55] = effPumpPermille
+    cmp     x10, #0
+    blt     .Lt0_dc_rv_p21
+    mov     x0, sp
+    adr     x1, .Ls_eta_sp
+    bl      fmt_str
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+    ldr     x1, [x22, #440]
+    mov     w2, #1
+    mov     w3, #0
+    bl      fmt_dec
+    mov     w9, #'%'
+    strb    w9, [x0], #1
+    strb    wzr, [x0]
+    ldr     x9, [x22, #432]             // tel[54] = pLossPumpMw
+    cmp     x9, #0
+    blt     .Lt0_dc_rv_pmp_dr
+    adr     x1, .Ls_dot_tneg
+    bl      fmt_str
+    ldr     x1, [x22, #432]
+    mov     w2, #0
+    bl      fmt_watts
+.Lt0_dc_rv_pmp_dr:
+    mov     x2, sp
+    ldr     w3, =C_TXT
+    b       .Lt0_dc_rv_dr
+.Lt0_dc_rv_p21:
+    adr     x2, .Ls_actif_21
+    ldr     w3, =C_VIO
+    b       .Lt0_dc_rv_dr
+.Lt0_dc_rv_hv:
     adr     x2, .Ls_actif_hv
-    adr     x10, .Ls_actif_21
-    csel    x2, x10, x2, ne
     ldr     w3, =C_VIO
     b       .Lt0_dc_rv_dr
 .Lt0_dc_rv_off:
     adr     x2, .Ls_en_veille
     ldr     w3, =C_SUB
 .Lt0_dc_rv_dr:
+    mov     w0, #784
+    add     w1, w20, #414
     mov     w4, #2
     mov     w5, #1
     bl      ui_text
@@ -6942,7 +7000,7 @@ g_hits:         .skip 1280              // 64 * 20 bytes
 
 g_has_tel:      .skip 4
 .align 3
-g_tel:          .skip 416               // 52 * 8 bytes
+g_tel:          .skip 448               // 56 * 8 bytes
 g_str_off:      .skip 96                // 24 * 4 bytes
 g_str:          .skip 2048
 

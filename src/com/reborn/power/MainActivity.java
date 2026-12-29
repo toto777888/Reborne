@@ -45,7 +45,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private PowerCollector collector;
     private ConsumptionAnalyzer consoAnalyzer;
 
-    private final long[] telBuf = new long[52];
+    private final long[] telBuf = new long[56];
     private final StringBuilder strBuilder = new StringBuilder(1024);
 
     private volatile boolean active, surfaceReady, pendingElevReset, hasFlow;
@@ -110,6 +110,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
 
         ShizukuBridge.addListener(this);
         AdbBridge.addListener(this);
+        HistoryJobService.ensureScheduled(this);
     }
 
     private void initCollectors() {
@@ -383,6 +384,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         if (pollH != null) pollH.removeCallbacksAndMessages(null);
         if (renderH != null) renderH.removeCallbacks(animTick);
         if (lastSnap != null) RebornPrefs.cacheSnapshot(this, lastSnap);
+        HistoryStore.get(this).flushNow();
         super.onPause();
     }
 
@@ -525,6 +527,10 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         telBuf[49] = s.gpuCurMhz;
         telBuf[50] = s.gpuLoadPct;
         telBuf[51] = s.cpuBuckEffPct;
+        telBuf[52] = s.pLossBuckMw;
+        telBuf[53] = s.effBuckPermille;
+        telBuf[54] = s.pLossPumpMw;
+        telBuf[55] = s.effPumpPermille;
         if (s.brightnessMeasured) telBuf[0] |= 16777216L;
         if (s.gpuLoadEstimated) telBuf[0] |= 33554432L;
         if (s.cpuLoadMeasured) telBuf[0] |= 67108864L;

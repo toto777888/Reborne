@@ -1113,9 +1113,10 @@ render_tab1:
     ldr     w15, [x13, #0]
     sub     w16, w15, w14
     fmov    w17, s21
-    lsr     w10, w17, #3
-    cmp     w10, #360
-    mov     w11, #360
+    mov     w10, #6
+    udiv    w10, w17, w10               // max(25 min, timeSpan/6) bridges 15-min background JobScheduler seamlessly!
+    mov     w11, #1500
+    cmp     w10, w11
     csel    w10, w11, w10, lt
     cmp     w16, w10
     bgt     .Lt1_m0_next
@@ -1414,9 +1415,10 @@ render_tab1:
     ldr     w15, [x13, #0]
     sub     w16, w15, w14
     fmov    w17, s21
-    lsr     w10, w17, #3
-    cmp     w10, #360
-    mov     w11, #360
+    mov     w10, #6
+    udiv    w10, w17, w10
+    mov     w11, #1500
+    cmp     w10, w11
     csel    w10, w11, w10, lt
     cmp     w16, w10
     bgt     .Lt1_m1_segn
@@ -1663,9 +1665,10 @@ render_tab1:
     ldr     w15, [x13, #0]
     sub     w16, w15, w14
     fmov    w17, s21
-    lsr     w10, w17, #3
-    cmp     w10, #360
-    mov     w11, #360
+    mov     w10, #6
+    udiv    w10, w17, w10
+    mov     w11, #1500
+    cmp     w10, w11
     csel    w10, w11, w10, lt
     cmp     w16, w10
     bgt     .Lt1_m2_next

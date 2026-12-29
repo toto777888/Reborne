@@ -676,6 +676,37 @@ public final class PowerCollector {
             }
         }
 
+        // Physical per-converter loss split when 2:1 Direct Charge Pump (PPS) runs in parallel with NVDC Buck:
+        // - 2:1 Charge Pump carries P_bat at ~97% efficiency (loss ≈ 3.1% of P_bat)
+        // - NVDC PMIC Buck ONLY carries P_sys (V_SYS rail) at ~90% efficiency (loss ≈ 11.1% of P_sys)
+        // Total pLossBuckMw + pLossPumpMw == pLossMw so the PMIC Buck never displays the whole 20W+ pump loss!
+        if (snap.plugged && isDirectPps && snap.pBatMw > 200L) {
+            long pSysPos = Math.max(0L, snap.pSysMw);
+            long pBatPos = snap.pBatMw;
+            long buckNomLoss = pSysPos > 20L ? Math.max(10L, (pSysPos * 111L) / 1000L) : 0L;
+            long pumpNomLoss = Math.max(20L, (pBatPos * 31L) / 1000L);
+            long totLoss = Math.max(0L, snap.pLossMw);
+            long sumNom = buckNomLoss + pumpNomLoss;
+            if (totLoss > 0L && sumNom > 0L) {
+                snap.pLossBuckMw = (totLoss * buckNomLoss + sumNom / 2L) / sumNom;
+                snap.pLossPumpMw = Math.max(0L, totLoss - snap.pLossBuckMw);
+            } else {
+                snap.pLossBuckMw = buckNomLoss;
+                snap.pLossPumpMw = pumpNomLoss;
+            }
+            snap.effBuckPermille = (pSysPos > 20L)
+                    ? Math.max(700L, Math.min(960L, (pSysPos * 1000L) / (pSysPos + snap.pLossBuckMw)))
+                    : 900L;
+            snap.effPumpPermille = (pBatPos > 50L)
+                    ? Math.max(910L, Math.min(990L, (pBatPos * 1000L) / (pBatPos + snap.pLossPumpMw)))
+                    : 970L;
+        } else {
+            snap.pLossBuckMw = snap.pLossMw;
+            snap.effBuckPermille = snap.effPmicPermille;
+            snap.pLossPumpMw = -1L;
+            snap.effPumpPermille = -1L;
+        }
+
         // Compute NVDC System Rail Voltage (V_SYS):
         // - Unplugged (BATT-FET closed, Rds~20mOhm): V_SYS ≈ V_BAT directly
         // - Plugged (NVDC Buck): V_SYS ≈ max(3.60V, V_BAT + 50mV) (or V_BAT + 80mV on 2S dual-cell)
