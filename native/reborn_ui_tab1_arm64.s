@@ -520,6 +520,15 @@ render_tab1:
 
 .Lt1_after_c1:
     add     w20, w20, #830
+    str     w20, [x29, #88]             // save leftMidY (below Card 1 Donut)
+    // In wide 2-column mode, place Card 2 (History Graph) in Right Column starting at startY!
+    adrp    x9, g_wide_mode
+    ldr     w9, [x9, :lo12:g_wide_mode]
+    cbz     w9, .Lt1_c2_start
+    mov     w0, #1044
+    bl      ui_set_col
+    mov     w20, w21
+.Lt1_c2_start:
 
     // ========================================================================
     // CARD 2: HISTORIQUE ULTRA-OPTIMISÉ (RING-BUFFER 24 B/MIN)
@@ -1826,6 +1835,15 @@ render_tab1:
     bl      ui_text
 
     add     w20, w20, #820
+    str     w20, [x29, #92]             // save rightEndY (below Card 2 History)
+    // In wide 2-column mode, switch back to Left Column for Card 3 (Apps & Cumulative) below Card 1!
+    adrp    x9, g_wide_mode
+    ldr     w9, [x9, :lo12:g_wide_mode]
+    cbz     w9, .Lt1_c3_start
+    mov     w0, #0
+    bl      ui_set_col
+    ldr     w20, [x29, #88]             // resume below Card 1 in Left Column
+.Lt1_c3_start:
 
     // ========================================================================
     // CARD 3: APPLICATIONS & BILAN CUMULÉ / APPS & CUMULATIVE DRAIN
@@ -2171,13 +2189,25 @@ render_tab1:
     add     w20, w20, w27
     add     w20, w20, #72
 
-    // Update maxScroll for Tab 1
+    // Update maxScroll for Tab 1 (take max of Left and Right columns in wide mode!)
+    adrp    x12, g_wide_mode
+    ldr     w12, [x12, :lo12:g_wide_mode]
+    cbz     w12, .Lt1_mscr_calc
+    ldr     w9, [x29, #92]
+    add     w9, w9, #44
+    cmp     w9, w20
+    csel    w20, w9, w20, gt
+.Lt1_mscr_calc:
     sub     w9, w20, w21
     ldr     w10, [x19, #12]
     adrp    x11, g_top_in
     ldr     w11, [x11, :lo12:g_top_in]
     sub     w10, w10, w11
-    sub     w10, w10, #274
+    mov     w11, #274
+    mov     w13, #132
+    cmp     w12, #0
+    csel    w11, w13, w11, ne
+    sub     w10, w10, w11
     adrp    x11, g_bot_in
     ldr     w11, [x11, :lo12:g_bot_in]
     sub     w10, w10, w11
@@ -2211,7 +2241,9 @@ render_settings_modal:
     stp     x26, x27, [sp, #64]
     sub     sp, sp, #128
 
-    // Dimmed full-screen backdrop
+    // Dimmed full-screen backdrop (full buf width: 1080 or 2124)
+    mov     w0, #0
+    bl      ui_set_col
     mov     w0, #0
     mov     w1, #0
     ldr     w2, [x19, #8]
@@ -2224,19 +2256,14 @@ render_settings_modal:
 
     adrp    x9, g_prefs_flags
     ldr     w21, [x9, :lo12:g_prefs_flags]
+    adrp    x9, g_wide_mode
+    ldr     w27, [x9, :lo12:g_wide_mode]
+    cbnz    w27, .Lsm_hdr_wide
+
+    // Portrait modal card (x=54, w=972, h=1394, r=42)
     adrp    x9, g_top_in
     ldr     w20, [x9, :lo12:g_top_in]
-    add     w20, w20, #64               // modalY
-    ldr     w9, [x19, #12]              // bufH: pull modal up on wide/landscape screens so it fits!
-    sub     w9, w9, #1394
-    asr     w9, w9, #1
-    cmp     w9, #12
-    mov     w10, #12
-    csel    w9, w10, w9, lt
-    cmp     w20, w9
-    csel    w20, w9, w20, gt
-
-    // Modal card (x=54, w=972, h=1394, r=42)
+    add     w20, w20, #64
     mov     w0, #54
     mov     w1, w20
     mov     w2, #972
@@ -2249,7 +2276,6 @@ render_settings_modal:
     ldr     w6, =C_BRD_DARK
     bl      ui_rrect
 
-    // Title + Close pill
     mov     w0, #96
     add     w1, w20, #38
     adr     x2, .Lsm_title
@@ -2267,13 +2293,70 @@ render_settings_modal:
     mov     w6, #27
     bl      ui_pill
 
-    // Divider line
     mov     w0, #96
     add     w1, w20, #112
     mov     w2, #888
     mov     w3, #2
     ldr     w4, =C_BRD_DARK
     bl      ui_fill_rect
+    b       .Lsm_rows_start
+
+.Lsm_hdr_wide:
+    // Wide 2-column landscape modal card (x=64, w=1996, h=766, centered vertically!)
+    ldr     w20, [x19, #12]
+    sub     w20, w20, #766
+    asr     w20, w20, #1
+    cmp     w20, #20
+    mov     w9, #20
+    csel    w20, w9, w20, lt
+    mov     w0, #64
+    mov     w1, w20
+    mov     w2, #1996
+    mov     w3, #766
+    mov     w4, #42
+    tst     w21, #1
+    ldr     w5, =C_CARD_DARK
+    ldr     w9, =0xFF0A0A0A
+    csel    w5, w9, w5, ne
+    ldr     w6, =C_BRD_DARK
+    bl      ui_rrect
+
+    mov     w0, #112
+    add     w1, w20, #36
+    adr     x2, .Lsm_title
+    ldr     w3, =C_TXT
+    mov     w4, #1
+    mov     w5, #0
+    bl      ui_text_tr
+
+    mov     w0, #1944
+    add     w1, w20, #30
+    mov     w2, #72
+    mov     w3, #62
+    adr     x4, .Lsm_x
+    ldr     w5, =C_SUB
+    mov     w6, #27
+    bl      ui_pill
+
+    mov     w0, #112
+    add     w1, w20, #110
+    mov     w2, #1900
+    mov     w3, #2
+    ldr     w4, =C_BRD_DARK
+    bl      ui_fill_rect
+
+    // Center vertical divider between Left (Rows 1..5) and Right (Rows 6..9)
+    mov     w0, #1061
+    add     w1, w20, #132
+    mov     w2, #2
+    mov     w3, #604
+    ldr     w4, =C_BRD_DARK
+    bl      ui_fill_rect
+
+    mov     w0, #16                     // shift Left Column rows cleanly to x=112..1000
+    bl      ui_set_col
+
+.Lsm_rows_start:
 
     // Row 1: Thème AMOLED pur (#000000)
     mov     w0, #96
@@ -2440,6 +2523,12 @@ render_settings_modal:
     bl      draw_toggle_switch
 
     // Row 6: Fréquence de rafraîchissement
+    // In wide 2-column modal, switch to Right Column (xShift=+1016) & align Row 6 to top (y -= 600)!
+    cbz     w27, .Lsm_r6_start
+    mov     w0, #1016
+    bl      ui_set_col
+    sub     w20, w20, #600
+.Lsm_r6_start:
     mov     w0, #96
     add     w1, w20, #742
     adr     x2, .Lsm_rate
@@ -2594,6 +2683,10 @@ render_settings_modal:
     mov     w6, #32
     bl      ui_pill
 
+    cbz     w27, .Lsm_exit
+    mov     w0, #0
+    bl      ui_set_col
+.Lsm_exit:
     add     sp, sp, #128
     ldp     x26, x27, [sp, #64]
     ldp     x24, x25, [sp, #48]

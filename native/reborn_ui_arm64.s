@@ -31,6 +31,32 @@
 .equ C_GOLD,       0xFF24BFFB       // #FBBF24
 
 // ============================================================================
+// Helper: ui_set_col(x19=ctx, w0=xShift)
+// Shifts logical origin X by xShift px for 2-column responsive wide layouts.
+// xShift=0 restores full buf.width; xShift>0 clamps width to min(1080, bufW-xShift).
+// ============================================================================
+.global ui_set_col
+.hidden ui_set_col
+.type ui_set_col, %function
+ui_set_col:
+    ldr     w9, [x19, #48]              // full locked buf.width
+    cmp     w0, w9
+    csel    w0, wzr, w0, ge
+    str     w0, [x19, #40]              // ctx->xShift
+    ldr     x10, [x19, #64]             // base buf.bits
+    add     x10, x10, w0, uxtw #2       // base + xShift * 4
+    str     x10, [x19, #0]              // ctx->bits
+    sub     w9, w9, w0
+    cbz     w0, .Lsc_full
+    mov     w10, #1080
+    cmp     w9, w10
+    csel    w9, w10, w9, gt
+.Lsc_full:
+    str     w9, [x19, #8]               // ctx->width
+    ret
+.size ui_set_col, .-ui_set_col
+
+// ============================================================================
 // Helper: ui_pill(x19=ctx, w0=x, w1=y, w2=w, w3=h, x4=str, w5=accent, w6=actionId)
 // Smooth AA pill button (translucent tinted fill + crisp border + centered Roboto).
 // ============================================================================
@@ -783,35 +809,47 @@ Java_com_reborn_power_NativeCore_nativeUiSetSurface:
     adrp    x9, g_scr_h
     str     w22, [x9, :lo12:g_scr_h]
 
-    // Exact 1:1 square-pixel adaptive buffer geometry (zero squashing on wide/landscape/tablet/split-screen):
-    // Portrait (scrH*1080/scrW >= 1440): bufW = 1080, bufH = scrH*1080/scrW (<= 3200), xOff = 0.
-    // Wide / Landscape: target bufH = 1440 with bufW = scrW*1440/scrH; if bufW > 2400 cap bufW = 2400
-    // and scale bufH proportionally so bufW/bufH == scrW/scrH ALWAYS!
+    // Adaptive responsive geometry with exact 1:1 square pixels (ZERO squashing, ZERO sidebars!):
+    // - Wide / Landscape / Tablet / Foldable (scrW * 10 > scrH * 11):
+    //     2-column dashboard canvas: bufW = 2124 (36 + 1008 + 36 + 1008 + 36), bufH = scrH * 2124 / scrW.
+    // - Portrait (scrW * 10 <= scrH * 11):
+    //     1-column canvas: bufW = 1080, bufH = scrH * 1080 / scrW.
+    mov     w9, #10
+    mul     w9, w21, w9
+    mov     w10, #11
+    mul     w10, w22, w10
+    cmp     w9, w10
+    cset    w11, gt                     // new wideMode (1 if scrW*10 > scrH*11 else 0)
+    adrp    x10, g_wide_mode
+    ldr     w9, [x10, :lo12:g_wide_mode]
+    str     w11, [x10, :lo12:g_wide_mode]
+    cmp     w9, w11
+    beq     .Lss_mode_same
+    adrp    x10, g_scroll_t0
+    str     wzr, [x10, :lo12:g_scroll_t0]
+    adrp    x10, g_scroll_t1
+    str     wzr, [x10, :lo12:g_scroll_t1]
+    adrp    x10, g_vel_y
+    str     wzr, [x10, :lo12:g_vel_y]
+.Lss_mode_same:
+    cbz     w11, .Lss_port
+    mov     w1, #2124
+    mul     w2, w22, w1
+    udiv    w2, w2, w21
+    cmp     w2, #780
+    mov     w9, #780
+    csel    w2, w9, w2, lt
+    cmp     w2, #2400
+    mov     w9, #2400
+    csel    w2, w9, w2, gt
+    b       .Lss_store
+.Lss_port:
     mov     w1, #1080
     mul     w2, w22, w1
     udiv    w2, w2, w21
-    mov     w9, #1440
-    cmp     w2, w9
-    bge     .Lss_port
-    mov     w2, w9
-    mul     w1, w21, w2
-    udiv    w1, w1, w22
-    mov     w10, #2400
-    cmp     w1, w10
-    ble     .Lss_wide_ok
-    mov     w1, w10
-    mul     w2, w22, w1
-    udiv    w2, w2, w21
-.Lss_wide_ok:
-    mov     w10, #1080
-    cmp     w1, w10
-    csel    w1, w10, w1, lt
-    bic     w1, w1, #1                  // even width for exact centering
-    cmp     w2, #600
-    mov     w10, #600
-    csel    w2, w10, w2, lt
-    b       .Lss_store
-.Lss_port:
+    cmp     w2, #900
+    mov     w9, #900
+    csel    w2, w9, w2, lt
     cmp     w2, #3200
     mov     w9, #3200
     csel    w2, w9, w2, gt
@@ -820,24 +858,20 @@ Java_com_reborn_power_NativeCore_nativeUiSetSurface:
     str     w1, [x9, :lo12:g_buf_w]
     adrp    x9, g_buf_h
     str     w2, [x9, :lo12:g_buf_h]
-    sub     w10, w1, #1080
-    lsr     w10, w10, #1
-    adrp    x9, g_x_off
-    str     w10, [x9, :lo12:g_x_off]
 
     // Map top/bottom insets proportionally via bufH / scrH (exact in portrait AND landscape!)
     mul     w10, w23, w2
     udiv    w10, w10, w22
-    cmp     w10, #24
-    mov     w11, #24
+    cmp     w10, #20
+    mov     w11, #20
     csel    w10, w11, w10, lt
     adrp    x9, g_top_in
     str     w10, [x9, :lo12:g_top_in]
 
     mul     w10, w24, w2
     udiv    w10, w10, w22
-    cmp     w10, #32
-    mov     w11, #32
+    cmp     w10, #24
+    mov     w11, #24
     csel    w10, w11, w10, lt
     adrp    x9, g_bot_in
     str     w10, [x9, :lo12:g_bot_in]
@@ -1159,10 +1193,7 @@ Java_com_reborn_power_NativeCore_nativeUiTouch:
     adrp    x10, g_buf_w
     ldr     w10, [x10, :lo12:g_buf_w]
     mul     w3, w3, w10
-    sdiv    w3, w3, w9                  // bufX = rawX * bufW / scrW
-    adrp    x10, g_x_off
-    ldr     w10, [x10, :lo12:g_x_off]
-    sub     w3, w3, w10                 // lx centered in 0..1080
+    sdiv    w3, w3, w9                  // lx (0..bufW: 0..1080 or 0..2124)
     adrp    x10, g_buf_h
     ldr     w10, [x10, :lo12:g_buf_h]
     mul     w4, w4, w10
@@ -1493,6 +1524,7 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     adrp    x9, g_hits
     add     x9, x9, :lo12:g_hits
     str     x9, [x19, #32]
+    str     wzr, [x19, #40]             // ctx->xShift = 0
 
     // 1) NEON Full-screen Background Clear
     adrp    x9, g_prefs_flags
@@ -1503,22 +1535,16 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     csel    w0, w10, w0, ne
     bl      ui_clear
 
-    // Center the 1080px UI column inside wide/landscape buffers (zero distortion!)
-    ldr     w9, [sp, #48]               // actual locked buf.width
-    subs    w10, w9, #1080
-    ble     .Lr_no_xoff
-    lsr     w10, w10, #1                // xOff = (buf.width - 1080) / 2
-    ldr     x11, [x19, #0]
-    add     x11, x11, w10, uxtw #2      // ctx->bits += xOff * 4
-    str     x11, [x19, #0]
-    mov     w11, #1080
-    str     w11, [x19, #8]              // ctx->width = 1080 (stride unchanged!)
-.Lr_no_xoff:
-
     // 2) Scrollable Tab Content (clipped below sticky header+tabs)
     adrp    x9, g_top_in
     ldr     w22, [x9, :lo12:g_top_in]
-    add     w23, w22, #274              // stickyEnd = topInset + 274
+    adrp    x9, g_wide_mode
+    ldr     w26, [x9, :lo12:g_wide_mode]
+    mov     w9, #274
+    mov     w10, #132                   // compact single-row sticky header in wide 2-col mode!
+    cmp     w26, #0
+    csel    w9, w10, w9, ne
+    add     w23, w22, w9                // stickyEnd
     str     w23, [x19, #20]
     ldr     w10, [x19, #12]
     str     w10, [x19, #24]
@@ -1539,7 +1565,9 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     bl      render_tab1
 
 .Lr_header:
-    // 3) Sticky Header + Tab Bar (full screen clip)
+    // 3) Sticky Header + Tab Bar (full screen clip, col 0 full width)
+    mov     w0, #0
+    bl      ui_set_col
     str     wzr, [x19, #20]
     ldr     w10, [x19, #12]
     str     w10, [x19, #24]
@@ -1550,7 +1578,7 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     csel    w4, w10, w4, ne
     mov     w0, #0
     mov     w1, #0
-    mov     w2, #1080
+    ldr     w2, [x19, #8]               // full buf width (1080 or 2124)
     mov     w3, w23
     bl      ui_fill_rect
 
@@ -1585,6 +1613,11 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     mov     w5, #0
     bl      ui_text
 
+    // Right-side header controls (shifted +1044 in wide mode so they align with right edge x=2088!)
+    cbz     w26, .Lr_hdr_btns
+    mov     w0, #1044
+    bl      ui_set_col
+.Lr_hdr_btns:
     // Top-right Gear circle button (x=966, w=78, h=60)
     mov     w0, #966
     add     w1, w22, #30
@@ -1627,7 +1660,6 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     cbnz    w9, .Lr_mod_ok
     adr     x4, .Ls_adb
 .Lr_mod_ok:
-    // Auto-width pill (at least 116px, right-aligned at x=804)
     mov     x24, x4
     mov     x0, x4
     mov     w1, #3
@@ -1661,6 +1693,85 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     mov     w6, #1
     bl      ui_pill
 
+    // ---- Tab Bar: single-row inline center in wide mode, or full row below in portrait ----
+    cbz     w26, .Lr_tabs_port
+    mov     w0, #0
+    bl      ui_set_col
+    // Inline wide tab bar centered between brand and pills (x=610, y=top+18, w=960, h=94)
+    mov     w0, #610
+    add     w1, w22, #18
+    mov     w2, #960
+    mov     w3, #94
+    mov     w4, #0
+    bl      ui_card
+
+    tst     w21, #256
+    bne     .Lr_wt0_off
+    mov     w0, #622
+    add     w1, w22, #28
+    mov     w2, #464
+    mov     w3, #74
+    mov     w4, #24
+    ldr     w5, =0x1EEED322
+    ldr     w6, =0x99EED322
+    bl      ui_rrect
+    ldr     w25, =C_CYAN
+    b       .Lr_wt0_lbl
+.Lr_wt0_off:
+    ldr     w25, =C_TXT
+.Lr_wt0_lbl:
+    mov     w0, #738
+    add     w1, w22, #65
+    ldr     w2, =C_GOLD
+    bl      ui_icon_bolt
+    mov     w0, #766
+    add     w1, w22, #47
+    adr     x2, .Ls_tab0
+    mov     w3, w25
+    mov     w4, #2
+    mov     w5, #0
+    bl      ui_text_tr
+    mov     w0, #618
+    add     w1, w22, #16
+    mov     w2, #472
+    mov     w3, #98
+    mov     w4, #5
+    bl      ui_hit_add
+
+    tst     w21, #256
+    beq     .Lr_wt1_off
+    mov     w0, #1094
+    add     w1, w22, #28
+    mov     w2, #464
+    mov     w3, #74
+    mov     w4, #24
+    ldr     w5, =0x1EEED322
+    ldr     w6, =0x99EED322
+    bl      ui_rrect
+    ldr     w25, =C_CYAN
+    b       .Lr_wt1_lbl
+.Lr_wt1_off:
+    ldr     w25, =C_TXT
+.Lr_wt1_lbl:
+    mov     w0, #1162
+    add     w1, w22, #65
+    bl      ui_icon_chart
+    mov     w0, #1190
+    add     w1, w22, #47
+    adr     x2, .Ls_tab1
+    mov     w3, w25
+    mov     w4, #2
+    mov     w5, #0
+    bl      ui_text_tr
+    mov     w0, #1090
+    add     w1, w22, #16
+    mov     w2, #472
+    mov     w3, #98
+    mov     w4, #6
+    bl      ui_hit_add
+    b       .Lr_after_tabs
+
+.Lr_tabs_port:
     // ---- Tab Bar Container (x=36, y=top+142, w=1008, h=110, r=36) ----
     mov     w0, #36
     add     w1, w22, #142
@@ -1738,6 +1849,7 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     mov     w4, #6
     bl      ui_hit_add
 
+.Lr_after_tabs:
     // 4) Settings Modal Overlay (if bit 7 set)
     tst     w21, #128
     beq     .Lr_commit_hits
@@ -4910,6 +5022,15 @@ render_tab0:
 .Lt0_after_c1:
     add     w20, w20, w25
     add     w20, w20, #28
+    str     w20, [x29, #88]             // save leftEndY
+    // In 2-column wide mode, place Cards 2..5 in Right Column (xShift = +1044) starting at startY!
+    adrp    x9, g_wide_mode
+    ldr     w9, [x9, :lo12:g_wide_mode]
+    cbz     w9, .Lt0_c2_start
+    mov     w0, #1044
+    bl      ui_set_col
+    mov     w20, w21                    // reset Y to top of Right Column!
+.Lt0_c2_start:
 
     // ========================================================================
     // CARD 2: 2-COLUMN INPUT (BORNE) & OUTPUT (BATTERIE)
@@ -6641,13 +6762,28 @@ render_tab0:
     add     w20, w20, w27
     add     w20, w20, #72
 
+    // Restore col 0 & take max(leftEndY, rightEndY) in wide 2-column mode
+    adrp    x12, g_wide_mode
+    ldr     w12, [x12, :lo12:g_wide_mode]
+    cbz     w12, .Lt0_mscr_calc
+    mov     w0, #0
+    bl      ui_set_col
+    ldr     w9, [x29, #88]              // leftEndY (+72 bottom padding)
+    add     w9, w9, #44
+    cmp     w9, w20
+    csel    w20, w9, w20, gt
+.Lt0_mscr_calc:
     // Update maxScroll for Tab 0
     sub     w9, w20, w21
     ldr     w10, [x19, #12]
     adrp    x11, g_top_in
     ldr     w11, [x11, :lo12:g_top_in]
     sub     w10, w10, w11
-    sub     w10, w10, #274
+    mov     w11, #274
+    mov     w13, #132
+    cmp     w12, #0
+    csel    w11, w13, w11, ne
+    sub     w10, w10, w11
     adrp    x11, g_bot_in
     ldr     w11, [x11, :lo12:g_bot_in]
     sub     w10, w10, w11
@@ -7095,13 +7231,13 @@ fmt_main_pmic_eta:
 // ============================================================================
 .bss
 .align 4
-.global g_win, g_scr_w, g_scr_h, g_buf_w, g_buf_h, g_top_in, g_bot_in
+.global g_win, g_scr_w, g_scr_h, g_buf_w, g_buf_h, g_wide_mode, g_top_in, g_bot_in
 .global g_prefs_flags, g_ov_alpha, g_poll_ms, g_phase_milli
 .global g_scroll_t0, g_scroll_t1, g_max_scr_t0, g_max_scr_t1
 .global g_has_tel, g_tel, g_str, g_str_off
 .global g_h_start, g_h_end, g_h_cnt, g_h_bytes, g_h_range, g_h_mode, g_h_flat
 .global g_c_flags, g_c_total, g_c_scnt, g_c_acnt, g_c_vals, g_c_lbl, g_c_loff
-.hidden g_win, g_scr_w, g_scr_h, g_buf_w, g_buf_h, g_top_in, g_bot_in
+.hidden g_win, g_scr_w, g_scr_h, g_buf_w, g_buf_h, g_wide_mode, g_top_in, g_bot_in
 .hidden g_prefs_flags, g_ov_alpha, g_poll_ms, g_phase_milli
 .hidden g_scroll_t0, g_scroll_t1, g_max_scr_t0, g_max_scr_t1
 .hidden g_has_tel, g_tel, g_str, g_str_off
@@ -7113,7 +7249,7 @@ g_scr_w:        .skip 4
 g_scr_h:        .skip 4
 g_buf_w:        .skip 4
 g_buf_h:        .skip 4
-g_x_off:        .skip 4
+g_wide_mode:    .skip 4
 g_top_in:       .skip 4
 g_bot_in:       .skip 4
 g_prefs_flags:  .skip 4

@@ -1750,6 +1750,8 @@ ui_hit_add:
     ldr     w9, [x19, #28]
     cmp     w9, #64
     bge     .Lha_ret
+    ldr     w11, [x19, #40]             // ctx->xShift (0 in col 0, +1044 in col 1)
+    add     w0, w0, w11
     ldr     x10, [x19, #32]
     mov     w11, #20
     umull   x11, w9, w11
