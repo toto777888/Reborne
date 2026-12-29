@@ -1901,12 +1901,7 @@ render_tab0:
     bl      fmt_dec
     adr     x1, .Ls_v_dot
     bl      fmt_str
-    ldr     x1, [x22, #184]             // tempDeciC
-    mov     w2, #1
-    mov     w3, #0
-    bl      fmt_dec
-    adr     x1, .Ls_degc
-    bl      fmt_str
+    bl      fmt_bat_temp
     mov     w0, #232
     add     w1, w20, #310
     mov     x2, sp
@@ -2201,7 +2196,7 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // "41% • 3.98V"
+    // "41% • 3.98V • 33.0°C"
     mov     x0, sp
     ldr     x1, [x22, #176]             // socPercent
     mov     w2, #0
@@ -2214,9 +2209,9 @@ render_tab0:
     mov     w2, #2
     mov     w3, #0
     bl      fmt_dec
-    mov     w9, #'V'
-    strb    w9, [x0], #1
-    strb    wzr, [x0]
+    adr     x1, .Ls_v_dot
+    bl      fmt_str
+    bl      fmt_bat_temp
     mov     w0, #860
     add     w1, w20, #220
     mov     x2, sp
@@ -3833,10 +3828,11 @@ render_tab0:
     bl      fmt_int
     adr     x1, .Ls_ma
     bl      fmt_str
+    bl      fmt_main_pmic_eta
     mov     w0, #296
     add     w1, w28, #140
     mov     x2, sp
-    ldr     w3, =C_DIM
+    ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #1
     bl      ui_text
@@ -3941,9 +3937,9 @@ render_tab0:
     ldr     x1, [x22, #176]
     mov     w2, #0
     bl      fmt_int
-    mov     w9, #'%'
-    strb    w9, [x0], #1
-    strb    wzr, [x0]
+    adr     x1, .Ls_pct_dot
+    bl      fmt_str
+    bl      fmt_bat_temp
     mov     w0, #784
     add     w1, w28, #140
     mov     x2, sp
@@ -4369,12 +4365,7 @@ render_tab0:
     bl      fmt_int
     adr     x1, .Ls_pct_dot
     bl      fmt_str
-    ldr     x1, [x22, #184]
-    mov     w2, #1
-    mov     w3, #0
-    bl      fmt_dec
-    adr     x1, .Ls_degc
-    bl      fmt_str
+    bl      fmt_bat_temp
     mov     w0, #540
     add     w1, w20, #232
     mov     x2, sp
@@ -4511,10 +4502,11 @@ render_tab0:
     bl      fmt_int
     adr     x1, .Ls_ma
     bl      fmt_str
+    bl      fmt_main_pmic_eta
     mov     w0, #540
     add     w1, w20, #508
     mov     x2, sp
-    ldr     w3, =C_DIM
+    ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #1
     bl      ui_text
@@ -6851,6 +6843,53 @@ draw_soc_stage:
     ldp     x29, x30, [sp], #48
     ret
 .size draw_soc_stage, .-draw_soc_stage
+
+// Helper: append battery temperature "XX.X°C"
+.type fmt_bat_temp, %function
+fmt_bat_temp:
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    ldr     x1, [x22, #184]
+    mov     w2, #1
+    mov     w3, #0
+    bl      fmt_dec
+    adr     x1, .Ls_degc
+    ldp     x29, x30, [sp], #16
+    b       fmt_str
+.size fmt_bat_temp, .-fmt_bat_temp
+
+// Helper: append " • η ~XX%" for Main PMIC (V_SYS -> internal SMPS/LDO rails)
+.type fmt_main_pmic_eta, %function
+fmt_main_pmic_eta:
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    adr     x1, .Ls_mw_eta_t + 3        // " • η ~" (tail of " mW • η ~")
+    bl      fmt_str
+    ldr     x9, [x22, #128]             // pSysMw
+    mov     w1, #83
+    mov     w10, #86
+    cmp     x9, #400
+    csel    w1, w10, w1, ge
+    mov     w10, #89
+    cmp     x9, #900
+    csel    w1, w10, w1, ge
+    mov     w10, #90
+    cmp     x9, #2500
+    csel    w1, w10, w1, ge
+    mov     w10, #87
+    cmp     x9, #4096
+    csel    w1, w10, w1, gt
+    ldr     x9, [x22, #216]             // vSysUv
+    cmp     x9, #1037, lsl #12          // ~4.25 V (4,247,552 uV)
+    cset    w10, gt
+    sub     w1, w1, w10
+    mov     w2, #0
+    bl      fmt_int
+    mov     w9, #'%'
+    strh    w9, [x0], #1
+    ldp     x29, x30, [sp], #16
+    ret
+.size fmt_main_pmic_eta, .-fmt_main_pmic_eta
 
 // ============================================================================
 // Read-Only Strings & Float Constants
