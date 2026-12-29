@@ -215,6 +215,7 @@ public final class PowerCollector {
     private int rateStartSoc = -1;
     private long rateStartMs = 0;
     private boolean batteryUsesMicroAmps = false;
+    private boolean batterySignInverted = false;
 
     // Throttle hysteresis + wall-clock debounce state (prevents intermittent blinking at any poll rate!)
     private boolean throttledLatched = false;
@@ -460,11 +461,12 @@ public final class PowerCollector {
             long curNow = batteryManager.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
             long curAvg = batteryManager.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE);
             long cc = batteryManager.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+            long validAvg = (curAvg != Long.MIN_VALUE && curAvg != Integer.MIN_VALUE) ? curAvg : 0L;
             if (curNow != Long.MIN_VALUE && curNow != Integer.MIN_VALUE) {
-                snap.iBatUa = normalizeCurrentUa(curNow, status, plugged);
+                snap.iBatUa = normalizeCurrentUa(curNow, validAvg, status, plugged, snap.socPercent);
             }
             if (curAvg != Long.MIN_VALUE && curAvg != Integer.MIN_VALUE) {
-                snap.iBatAvgUa = normalizeCurrentUa(curAvg, status, plugged);
+                snap.iBatAvgUa = normalizeCurrentUa(curAvg, curAvg, status, plugged, snap.socPercent);
             }
             if (cc > 0) snap.chargeCounterUah = cc;
         }
@@ -923,16 +925,16 @@ public final class PowerCollector {
             else if ("Full".equalsIgnoreCase(stStr)) effStatus = BatteryManager.BATTERY_STATUS_FULL;
 
             long iNow = parseLong(batSrc.get("POWER_SUPPLY_CURRENT_NOW"), Long.MIN_VALUE);
-            if (iNow != Long.MIN_VALUE) {
-                snap.iBatUa = normalizeCurrentUa(iNow, effStatus, snap.pluggedType);
-            }
             long iAvg = parseLong(batSrc.get("POWER_SUPPLY_CURRENT_AVG"), Long.MIN_VALUE);
-            if (iAvg != Long.MIN_VALUE) {
-                snap.iBatAvgUa = normalizeCurrentUa(iAvg, effStatus, snap.pluggedType);
-            }
-
             long cap = parseLong(batSrc.get("POWER_SUPPLY_CAPACITY"), -1);
             if (cap >= 0 && cap <= 100) snap.socPercent = (int) cap;
+            long validAvg = (iAvg != Long.MIN_VALUE) ? iAvg : 0L;
+            if (iNow != Long.MIN_VALUE) {
+                snap.iBatUa = normalizeCurrentUa(iNow, validAvg, effStatus, snap.pluggedType, snap.socPercent);
+            }
+            if (iAvg != Long.MIN_VALUE) {
+                snap.iBatAvgUa = normalizeCurrentUa(iAvg, iAvg, effStatus, snap.pluggedType, snap.socPercent);
+            }
             long temp = parseLong(batSrc.get("POWER_SUPPLY_TEMP"), Long.MIN_VALUE);
             if (temp != Long.MIN_VALUE) snap.tempDeciC = (int) temp;
             long cc = parseLong(batSrc.get("POWER_SUPPLY_CHARGE_COUNTER"), 0);
@@ -2353,15 +2355,28 @@ public final class PowerCollector {
         return abs;
     }
 
-    private long normalizeCurrentUa(long raw, int status, int plugged) {
+    private long normalizeCurrentUa(long raw, long rawAvg, int status, int plugged, int socPct) {
         long abs = Math.abs(raw);
-        if (abs >= 15_000L) {
+        long absAvg = Math.abs(rawAvg);
+        if (abs >= 15_000L || absAvg >= 15_000L) {
             batteryUsesMicroAmps = true;
-        } else if (!batteryUsesMicroAmps && abs >= 50L && abs < 6_000L) {
-            // Only scale mA -> uA on OEMs that have never reported uA values
-            raw = raw * 1000L;
-            abs = Math.abs(raw);
+        } else if (!batteryUsesMicroAmps && abs >= 80L && abs <= 6_000L) {
+            // NEVER scale tiny trickle/idle µA readings at FULL (100%) / NOT_CHARGING into bogus multi-amp draws!
+            // Only scale legacy mA-reporting HALs during unmistakable active discharge or mid-SoC charging.
+            boolean activeDisch = (status == BatteryManager.BATTERY_STATUS_DISCHARGING && plugged == 0 && abs <= 4_500L);
+            boolean activeMidChg = (status == BatteryManager.BATTERY_STATUS_CHARGING && plugged != 0
+                    && socPct < 90 && abs >= 150L && absAvg >= 100L && absAvg <= 6_000L);
+            if (activeDisch || activeMidChg) {
+                raw = raw * 1000L;
+                abs = Math.abs(raw);
+            }
         }
+        // Auto-detect inverted-sign HALs (positive while unplugged discharging -> flip sign everywhere)
+        if (status == BatteryManager.BATTERY_STATUS_DISCHARGING && plugged == 0 && abs >= 40_000L) {
+            if (raw > 0) batterySignInverted = true;
+            else batterySignInverted = false;
+        }
+        if (batterySignInverted) raw = -raw;
         if (status == BatteryManager.BATTERY_STATUS_DISCHARGING && plugged == 0) {
             return -abs;
         }
