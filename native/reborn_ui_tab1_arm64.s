@@ -159,20 +159,28 @@ render_tab1:
     mov     w5, #0
     bl      ui_text_tr
 
-    // Calibration badge pill (AUTO-CALIBRÉ / POWER PROFILE)
-    mov     w0, #754
-    add     w1, w20, #20
-    mov     w2, #256
-    mov     w3, #56
+    // Calibration badge pill (AUTO-CALIBRÉ / AUTO-CALIBRATED / POWER PROFILE) — crisp Style 5 (24px Bold)
     tst     x23, #4096
-    adr     x4, .Ls1_pp
-    adr     x9, .Ls1_cal
-    csel    x4, x9, x4, ne
     ldr     w5, =C_AMB
     ldr     w9, =C_EMR
-    csel    w5, w9, w5, ne
-    mov     w6, #0
-    bl      ui_pill_tr
+    csel    w25, w9, w5, ne
+    mov     w0, #740
+    add     w1, w20, #22
+    mov     w2, #270
+    mov     w3, #52
+    mov     w4, #26
+    mov     w5, w25
+    bl      ui_tint_box
+    mov     w0, #875
+    add     w1, w20, #35
+    tst     x23, #4096
+    adr     x2, .Ls1_pp
+    adr     x9, .Ls1_cal
+    csel    x2, x9, x2, ne
+    mov     w3, w25
+    mov     w4, #5
+    mov     w5, #1
+    bl      ui_text_tr
 
     // Sum 8 live subsystems (tel[32..39]) -> x24
     mov     x24, #0
@@ -2219,6 +2227,14 @@ render_settings_modal:
     adrp    x9, g_top_in
     ldr     w20, [x9, :lo12:g_top_in]
     add     w20, w20, #64               // modalY
+    ldr     w9, [x19, #12]              // bufH: pull modal up on wide/landscape screens so it fits!
+    sub     w9, w9, #1394
+    asr     w9, w9, #1
+    cmp     w9, #12
+    mov     w10, #12
+    csel    w9, w10, w9, lt
+    cmp     w20, w9
+    csel    w20, w9, w20, gt
 
     // Modal card (x=54, w=972, h=1394, r=42)
     mov     w0, #54

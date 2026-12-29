@@ -783,33 +783,59 @@ Java_com_reborn_power_NativeCore_nativeUiSetSurface:
     adrp    x9, g_scr_h
     str     w22, [x9, :lo12:g_scr_h]
 
-    // Logical HD width = 1080, height = scrH * 1080 / scrW
+    // Exact 1:1 square-pixel adaptive buffer geometry (zero squashing on wide/landscape/tablet/split-screen):
+    // Portrait (scrH*1080/scrW >= 1440): bufW = 1080, bufH = scrH*1080/scrW (<= 3200), xOff = 0.
+    // Wide / Landscape: target bufH = 1440 with bufW = scrW*1440/scrH; if bufW > 2400 cap bufW = 2400
+    // and scale bufH proportionally so bufW/bufH == scrW/scrH ALWAYS!
     mov     w1, #1080
     mul     w2, w22, w1
     udiv    w2, w2, w21
-    cmp     w2, #800
-    mov     w9, #800
-    csel    w2, w9, w2, lt
+    mov     w9, #1440
+    cmp     w2, w9
+    bge     .Lss_port
+    mov     w2, w9
+    mul     w1, w21, w2
+    udiv    w1, w1, w22
+    mov     w10, #2400
+    cmp     w1, w10
+    ble     .Lss_wide_ok
+    mov     w1, w10
+    mul     w2, w22, w1
+    udiv    w2, w2, w21
+.Lss_wide_ok:
+    mov     w10, #1080
+    cmp     w1, w10
+    csel    w1, w10, w1, lt
+    bic     w1, w1, #1                  // even width for exact centering
+    cmp     w2, #600
+    mov     w10, #600
+    csel    w2, w10, w2, lt
+    b       .Lss_store
+.Lss_port:
     cmp     w2, #3200
     mov     w9, #3200
     csel    w2, w9, w2, gt
-
+.Lss_store:
     adrp    x9, g_buf_w
     str     w1, [x9, :lo12:g_buf_w]
     adrp    x9, g_buf_h
     str     w2, [x9, :lo12:g_buf_h]
+    sub     w10, w1, #1080
+    lsr     w10, w10, #1
+    adrp    x9, g_x_off
+    str     w10, [x9, :lo12:g_x_off]
 
-    // Map top/bottom insets into 1080p logical coords
-    mul     w10, w23, w1
-    udiv    w10, w10, w21
+    // Map top/bottom insets proportionally via bufH / scrH (exact in portrait AND landscape!)
+    mul     w10, w23, w2
+    udiv    w10, w10, w22
     cmp     w10, #24
     mov     w11, #24
     csel    w10, w11, w10, lt
     adrp    x9, g_top_in
     str     w10, [x9, :lo12:g_top_in]
 
-    mul     w10, w24, w1
-    udiv    w10, w10, w21
+    mul     w10, w24, w2
+    udiv    w10, w10, w22
     cmp     w10, #32
     mov     w11, #32
     csel    w10, w11, w10, lt
@@ -1126,12 +1152,21 @@ Java_com_reborn_power_NativeCore_nativeUiTouch:
     ldr     w9, [x9, :lo12:g_scr_w]
     cmp     w9, #10
     blt     .Ltc_zero
+    adrp    x11, g_scr_h
+    ldr     w11, [x11, :lo12:g_scr_h]
+    cmp     w11, #10
+    blt     .Ltc_zero
     adrp    x10, g_buf_w
     ldr     w10, [x10, :lo12:g_buf_w]
     mul     w3, w3, w10
-    sdiv    w3, w3, w9                  // lx (0..1080)
+    sdiv    w3, w3, w9                  // bufX = rawX * bufW / scrW
+    adrp    x10, g_x_off
+    ldr     w10, [x10, :lo12:g_x_off]
+    sub     w3, w3, w10                 // lx centered in 0..1080
+    adrp    x10, g_buf_h
+    ldr     w10, [x10, :lo12:g_buf_h]
     mul     w4, w4, w10
-    sdiv    w4, w4, w9                  // ly (0..bufH)
+    sdiv    w4, w4, w11                 // ly (0..bufH)
 
     cbz     w2, .Ltc_down
     cmp     w2, #1
@@ -1467,6 +1502,18 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     ldr     w10, =C_BG_AMOLED
     csel    w0, w10, w0, ne
     bl      ui_clear
+
+    // Center the 1080px UI column inside wide/landscape buffers (zero distortion!)
+    ldr     w9, [sp, #48]               // actual locked buf.width
+    subs    w10, w9, #1080
+    ble     .Lr_no_xoff
+    lsr     w10, w10, #1                // xOff = (buf.width - 1080) / 2
+    ldr     x11, [x19, #0]
+    add     x11, x11, w10, uxtw #2      // ctx->bits += xOff * 4
+    str     x11, [x19, #0]
+    mov     w11, #1080
+    str     w11, [x19, #8]              // ctx->width = 1080 (stride unchanged!)
+.Lr_no_xoff:
 
     // 2) Scrollable Tab Content (clipped below sticky header+tabs)
     adrp    x9, g_top_in
@@ -7066,6 +7113,7 @@ g_scr_w:        .skip 4
 g_scr_h:        .skip 4
 g_buf_w:        .skip 4
 g_buf_h:        .skip 4
+g_x_off:        .skip 4
 g_top_in:       .skip 4
 g_bot_in:       .skip 4
 g_prefs_flags:  .skip 4
