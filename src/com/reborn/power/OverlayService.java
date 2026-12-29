@@ -49,12 +49,13 @@ public final class OverlayService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        I18n.sync(this);
         dp = getResources().getDisplayMetrics().density;
         mainH = new Handler(Looper.getMainLooper());
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26 && nm != null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Overlay Reborne", NotificationManager.IMPORTANCE_MIN);
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, I18n.t("Overlay Reborne", "Reborne Overlay"), NotificationManager.IMPORTANCE_MIN);
             ch.setShowBadge(false); ch.setSound(null, null);
             nm.createNotificationChannel(ch);
         }
@@ -68,7 +69,7 @@ public final class OverlayService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String act = intent != null ? intent.getAction() : null;
         if (ACTION_STOP.equals(act)) { RebornPrefs.setOverlayEnabled(this, false); stopSelf(); return START_NOT_STICKY; }
-        if (ACTION_REFRESH_THEME.equals(act)) { if (rootView != null) applyTheme(); return START_STICKY; }
+        if (ACTION_REFRESH_THEME.equals(act)) { I18n.sync(this); if (rootView != null) applyTheme(); return START_STICKY; }
         if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
             RebornPrefs.setOverlayEnabled(this, false); stopSelf(); return START_NOT_STICKY;
         }
@@ -90,7 +91,7 @@ public final class OverlayService extends Service {
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
 
-        tvLine1 = mkTv("REBORNE • Démarrage…", 0xFFF1F5F9, 11f, true);
+        tvLine1 = mkTv(I18n.t("REBORNE • Démarrage…", "REBORNE • Starting…"), 0xFFF1F5F9, 11f, true);
         TextView btnX = mkTv(" ✕", 0xFF94A3B8, 12f, false);
         btnX.setPadding(dp(6), 0, 0, 0);
         btnX.setOnClickListener(new View.OnClickListener() {
@@ -190,7 +191,7 @@ public final class OverlayService extends Service {
         }
         if (s.isThrottled && s.throttlePercent > 0) {
             tvWarn.setVisibility(View.VISIBLE);
-            tvWarn.setText("⚠ Bridé -" + s.throttlePercent + "% • " + s.throttleReason);
+            tvWarn.setText(I18n.t("⚠ Bridé -", "⚠ Throttled -") + s.throttlePercent + "% • " + s.throttleReason);
         } else {
             tvWarn.setVisibility(View.GONE);
         }
@@ -200,9 +201,9 @@ public final class OverlayService extends Service {
         int pf = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
         PendingIntent sPi = PendingIntent.getService(this, 2, new Intent(this, OverlayService.class).setAction(ACTION_STOP), pf);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
-        return b.setSmallIcon(android.R.drawable.ic_lock_idle_charging).setContentTitle("Overlay Reborne actif")
-                .setContentText("Glissez la fenêtre flottante pour la déplacer").setOngoing(true)
-                .addAction(new Notification.Action.Builder(0, "Fermer", sPi).build()).build();
+        return b.setSmallIcon(android.R.drawable.ic_lock_idle_charging).setContentTitle(I18n.t("Overlay Reborne actif", "Reborne Overlay active"))
+                .setContentText(I18n.t("Glissez la fenêtre flottante pour la déplacer", "Drag floating pill to move")).setOngoing(true)
+                .addAction(new Notification.Action.Builder(0, I18n.t("Fermer", "Close"), sPi).build()).build();
     }
 
     @Override

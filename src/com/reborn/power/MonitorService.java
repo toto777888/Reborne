@@ -54,9 +54,10 @@ public final class MonitorService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        I18n.sync(this);
         nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26 && nm != null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Télémétrie Reborne", NotificationManager.IMPORTANCE_LOW);
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, I18n.t("Télémétrie Reborne", "Reborne Telemetry"), NotificationManager.IMPORTANCE_LOW);
             ch.setShowBadge(false);
             ch.setSound(null, null);
             nm.createNotificationChannel(ch);
@@ -75,7 +76,8 @@ public final class MonitorService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) { stopSelf(); return START_NOT_STICKY; }
         running = true;
-        startForeground(NOTIF_ID, buildNotif("Reborne actif", "Collecte de la télémétrie…"));
+        I18n.sync(this);
+        startForeground(NOTIF_ID, buildNotif(I18n.t("Reborne actif", "Reborne active"), I18n.t("Collecte de la télémétrie…", "Collecting telemetry…")));
         handler.removeCallbacks(tick);
         handler.post(tick);
         return START_STICKY;
@@ -101,8 +103,8 @@ public final class MonitorService extends Service {
                 title = "In " + Fmt.w2(s.pInMw) + " (" + Fmt.v2(s.vInUv) + ") • Bat " + Fmt.sw2(s.pBatMw) + es + ws;
                 body = "Sys " + Fmt.w2(s.pSysMw) + " • " + s.activeProtocol + " • " + s.socPercent + "% • " + Fmt.d1(s.tempDeciC) + "°C";
             } else {
-                title = "Conso Tel " + Fmt.w2(s.pSysMw) + " (" + Fmt.v2(s.vBatUv) + " • " + (Math.abs(s.iBatUa) / 1000L) + "mA)";
-                body = "Batterie " + s.socPercent + "% • " + Fmt.d1(s.tempDeciC) + "°C" + (s.rBatMohm > 0 ? (" • Ri " + s.rBatMohm + "mΩ") : "");
+                title = I18n.t("Conso Tel ", "Phone Draw ") + Fmt.w2(s.pSysMw) + " (" + Fmt.v2(s.vBatUv) + " • " + (Math.abs(s.iBatUa) / 1000L) + "mA)";
+                body = I18n.t("Batterie ", "Battery ") + s.socPercent + "% • " + Fmt.d1(s.tempDeciC) + "°C" + (s.rBatMohm > 0 ? (" • Ri " + s.rBatMohm + "mΩ") : "");
             }
             if (nm != null) nm.notify(NOTIF_ID, buildNotif(title, body));
             handler.postDelayed(this, 2000L);
@@ -118,7 +120,7 @@ public final class MonitorService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
         return b.setSmallIcon(android.R.drawable.ic_lock_idle_charging)
                 .setContentTitle(title).setContentText(text).setOngoing(true).setOnlyAlertOnce(true)
-                .setContentIntent(cPi).addAction(new Notification.Action.Builder(0, "Arrêter", sPi).build()).build();
+                .setContentIntent(cPi).addAction(new Notification.Action.Builder(0, I18n.t("Arrêter", "Stop"), sPi).build()).build();
     }
 
     @Override

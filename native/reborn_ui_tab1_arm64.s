@@ -157,7 +157,7 @@ render_tab1:
     ldr     w3, =C_CYAN
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // Calibration badge pill (AUTO-CALIBRÉ / POWER PROFILE)
     mov     w0, #754
@@ -172,7 +172,7 @@ render_tab1:
     ldr     w9, =C_EMR
     csel    w5, w9, w5, ne
     mov     w6, #0
-    bl      ui_pill
+    bl      ui_pill_tr
 
     // Sum 8 live subsystems (tel[32..39]) -> x24
     mov     x24, #0
@@ -258,7 +258,7 @@ render_tab1:
     ldr     w3, =C_SUB
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     // Top 4 Detailed Component Rows (x=434..1006, y+116 + i*92)
     adrp    x27, .Lsub_colors
@@ -292,7 +292,7 @@ render_tab1:
     ldr     w3, =C_TXT
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // Right-aligned mW value
     add     w9, w26, #32
@@ -322,11 +322,11 @@ render_tab1:
     adr     x1, .Ls1_desact
     adr     x9, .Ls1_actif
     csel    x1, x9, x1, ne
-    bl      fmt_str
+    bl      fmt_str_tr
     b       .Lt1_t4_pct
 .Lt1_s0_det:
     adr     x1, .Ls1_lum
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x1, [x22, #328]             // tel[41] = screenBrightnessPct
     mov     w2, #0
     bl      fmt_int
@@ -336,7 +336,7 @@ render_tab1:
     b       .Lt1_t4_pct
 .Lt1_s1_det:
     adr     x1, .Ls1_cpu_frq
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x1, [x22, #320]             // tel[40] = cpuLoadPct
     mov     w2, #0
     bl      fmt_int
@@ -349,7 +349,7 @@ render_tab1:
     adr     x1, .Ls1_veille
     adr     x9, .Ls1_data
     csel    x1, x9, x1, ne
-    bl      fmt_str
+    bl      fmt_str_tr
 
 .Lt1_t4_pct:
     adr     x1, .Ls1_dot
@@ -431,7 +431,7 @@ render_tab1:
     ldr     w3, =C_TXT
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // Right-aligned mW
     add     w9, w26, #32
@@ -466,21 +466,21 @@ render_tab1:
     adr     x1, .Ls1_desact
     adr     x9, .Ls1_actif
     csel    x1, x9, x1, ne
-    bl      fmt_str
+    bl      fmt_str_tr
     b       .Lt1_b4_pct
 .Lt1_b4_nfc:
     tst     x23, #65536
     adr     x1, .Ls1_desact
     adr     x9, .Ls1_actif
     csel    x1, x9, x1, ne
-    bl      fmt_str
+    bl      fmt_str_tr
     b       .Lt1_b4_pct
 .Lt1_b4_gps:
     tst     x23, #131072
     adr     x1, .Ls1_veille
     adr     x9, .Ls1_gps_act
     csel    x1, x9, x1, ne
-    bl      fmt_str
+    bl      fmt_str_tr
 
 .Lt1_b4_pct:
     adr     x1, .Ls1_dot
@@ -529,7 +529,7 @@ render_tab1:
     ldr     w3, =C_AMB
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // Range pills: 1H | 6H | 24H | 7J (y+88, h=58)
     adrp    x9, g_h_range
@@ -581,7 +581,7 @@ render_tab1:
     ldr     w9, =C_SUB
     csel    w5, w5, w9, eq
     mov     w6, #10
-    bl      ui_pill
+    bl      ui_pill_tr
 
     // Mode pills: Puissance (W) | Composants | Batterie %/°C (y+164, h=58)
     adrp    x9, g_h_mode
@@ -597,7 +597,7 @@ render_tab1:
     ldr     w9, =C_SUB
     csel    w5, w5, w9, eq
     mov     w6, #11
-    bl      ui_pill
+    bl      ui_pill_tr
 
     mov     w0, #356
     add     w1, w20, #164
@@ -609,7 +609,7 @@ render_tab1:
     ldr     w9, =C_SUB
     csel    w5, w5, w9, eq
     mov     w6, #12
-    bl      ui_pill
+    bl      ui_pill_tr
 
     mov     w0, #624
     add     w1, w20, #164
@@ -621,7 +621,7 @@ render_tab1:
     ldr     w9, =C_SUB
     csel    w5, w5, w9, eq
     mov     w6, #13
-    bl      ui_pill
+    bl      ui_pill_tr
 
     // Legend row WITH LIVE INSTANTANEOUS VALUES (y+244)
     adrp    x9, g_h_cnt
@@ -730,7 +730,7 @@ render_tab1:
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     w0, #326
     add     w1, w20, #258
@@ -769,7 +769,7 @@ render_tab1:
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     w0, #818
     add     w1, w20, #258
@@ -782,7 +782,7 @@ render_tab1:
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     b       .Lt1_hplot
 
 .Lt1_leg_2:
@@ -861,7 +861,7 @@ render_tab1:
     ldr     w3, =C_DIM
     mov     w4, #3
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
     b       .Lt1_h_footer
 
 .Lt1_h_has_pts:
@@ -1792,7 +1792,7 @@ render_tab1:
 .Lt1_h_footer:
     mov     x0, sp
     adr     x1, .Ls1_rb_pfx
-    bl      fmt_str
+    bl      fmt_str_tr
     adrp    x9, g_h_cnt
     ldr     w1, [x9, :lo12:g_h_cnt]
     mov     w2, #0
@@ -1808,7 +1808,7 @@ render_tab1:
     mov     w3, #0
     bl      fmt_dec
     adr     x1, .Ls1_ko_max
-    bl      fmt_str
+    bl      fmt_str_tr
     mov     w0, #72
     add     w1, w20, #720
     mov     x2, sp
@@ -1844,7 +1844,7 @@ render_tab1:
     ldr     w3, =C_VIO
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // Sleek compact circular Refresh Button (48x48, r=24) with generous 84x80 hit-box!
     mov     w0, #958
@@ -1872,7 +1872,9 @@ render_tab1:
     add     x2, x2, :lo12:g_c_lbl
     ldrb    w9, [x2]
     cbnz    w9, .Lt1_src_ok
-    adr     x2, .Ls1_loading
+    adr     x0, .Ls1_loading
+    bl      tr_str
+    mov     x2, x0
 .Lt1_src_ok:
     mov     w0, #72
     add     w1, w20, #98
@@ -1895,7 +1897,7 @@ render_tab1:
     adr     x4, .Ls1_perm_btn
     ldr     w5, =C_CYAN
     mov     w6, #15
-    bl      ui_pill
+    bl      ui_pill_tr
     add     w28, w28, #82
 
 .Lt1_c_subs:
@@ -1906,7 +1908,7 @@ render_tab1:
     ldr     w3, =C_CYAN
     mov     w4, #5
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     add     w28, w28, #44
 
     // Compute denominator for subsystem %: max(g_c_total, sum of displayed subsystems) so % never exceeds 100%!
@@ -2056,7 +2058,7 @@ render_tab1:
     ldr     w3, =C_VIO
     mov     w4, #5
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     add     w28, w28, #44
 
     adrp    x9, g_c_vals
@@ -2218,11 +2220,11 @@ render_settings_modal:
     ldr     w20, [x9, :lo12:g_top_in]
     add     w20, w20, #64               // modalY
 
-    // Modal card (x=54, w=972, h=1284, r=42)
+    // Modal card (x=54, w=972, h=1394, r=42)
     mov     w0, #54
     mov     w1, w20
     mov     w2, #972
-    mov     w3, #1284
+    mov     w3, #1394
     mov     w4, #42
     tst     w21, #1
     ldr     w5, =C_CARD_DARK
@@ -2238,7 +2240,7 @@ render_settings_modal:
     ldr     w3, =C_TXT
     mov     w4, #1
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     w0, #912
     add     w1, w20, #32
@@ -2264,14 +2266,14 @@ render_settings_modal:
     ldr     w3, =C_TXT
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #96
     add     w1, w20, #186
     adr     x2, .Lsm_amoled_s
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #876
     add     w1, w20, #150
     tst     w21, #1
@@ -2287,14 +2289,14 @@ render_settings_modal:
     ldr     w3, =C_TXT
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #96
     add     w1, w20, #300
     adr     x2, .Lsm_fullhw_s
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #876
     add     w1, w20, #264
     tst     w21, #512
@@ -2310,14 +2312,14 @@ render_settings_modal:
     ldr     w3, =C_TXT
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #96
     add     w1, w20, #414
     adr     x2, .Lsm_overlay_s
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #876
     add     w1, w20, #378
     tst     w21, #8
@@ -2333,7 +2335,7 @@ render_settings_modal:
     ldr     w3, =C_TXT
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     adrp    x9, g_ov_alpha
     ldr     w22, [x9, :lo12:g_ov_alpha]
@@ -2405,14 +2407,14 @@ render_settings_modal:
     ldr     w3, =C_TXT
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #96
     add     w1, w20, #664
     adr     x2, .Lsm_notif_s
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #876
     add     w1, w20, #628
     tst     w21, #4
@@ -2428,7 +2430,7 @@ render_settings_modal:
     ldr     w3, =C_TXT
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     adrp    x9, g_poll_ms
     ldr     w22, [x9, :lo12:g_poll_ms]
@@ -2481,7 +2483,7 @@ render_settings_modal:
     ldr     w3, =C_EMR
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     w0, #96
     add     w1, w20, #946
@@ -2490,7 +2492,7 @@ render_settings_modal:
     adr     x4, .Lsm_adb_btn
     ldr     w5, =C_EMR
     mov     w6, #22
-    bl      ui_pill
+    bl      ui_pill_tr
 
     // Row 8: Widgets & Historique
     mov     w0, #96
@@ -2499,7 +2501,7 @@ render_settings_modal:
     ldr     w3, =C_SUB
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     w0, #96
     add     w1, w20, #1104
@@ -2526,6 +2528,54 @@ render_settings_modal:
     adr     x4, .Lsm_clr
     ldr     w5, =C_COR
     mov     w6, #23
+    bl      ui_pill_tr
+
+    // Row 9: Langue / Language (Auto | Français | English)
+    mov     w0, #96
+    add     w1, w20, #1206
+    adr     x2, .Lsm_lang
+    ldr     w3, =C_TXT
+    mov     w4, #2
+    mov     w5, #0
+    bl      ui_text_tr
+
+    lsr     w22, w21, #11
+    and     w22, w22, #3                // langMode: 0=Auto, 1=FR, 2=EN
+
+    mov     w0, #96
+    add     w1, w20, #1256
+    mov     w2, #280
+    mov     w3, #62
+    adr     x4, .Lsm_lauto
+    cmp     w22, #0
+    ldr     w5, =C_CYAN
+    ldr     w9, =C_SUB
+    csel    w5, w5, w9, eq
+    mov     w6, #30
+    bl      ui_pill
+
+    mov     w0, #400
+    add     w1, w20, #1256
+    mov     w2, #280
+    mov     w3, #62
+    adr     x4, .Lsm_lfr
+    cmp     w22, #1
+    ldr     w5, =C_CYAN
+    ldr     w9, =C_SUB
+    csel    w5, w5, w9, eq
+    mov     w6, #31
+    bl      ui_pill
+
+    mov     w0, #704
+    add     w1, w20, #1256
+    mov     w2, #280
+    mov     w3, #62
+    adr     x4, .Lsm_len
+    cmp     w22, #2
+    ldr     w5, =C_CYAN
+    ldr     w9, =C_SUB
+    csel    w5, w5, w9, eq
+    mov     w6, #32
     bl      ui_pill
 
     add     sp, sp, #128
@@ -2552,37 +2602,37 @@ render_settings_modal:
     .word .Ln4-.Lsub_names_base, .Ln5-.Lsub_names_base, .Ln6-.Lsub_names_base, .Ln7-.Lsub_names_base
 
 .Lsub_names_base:
-.Ln0: .asciz "Écran"
-.Ln1: .asciz "CPU (ASM freq)"
-.Ln2: .asciz "Modem 4G/5G"
-.Ln3: .asciz "Wi-Fi"
-.Ln4: .asciz "Bluetooth"
-.Ln5: .asciz "NFC"
-.Ln6: .asciz "GPS / Capteurs"
-.Ln7: .asciz "GPU / SoC"
+.Ln0: .asciz "Écran", "Screen"
+.Ln1: .asciz "CPU (ASM freq)", "CPU (ASM)"
+.Ln2: .asciz "Modem 4G/5G", "4G/5G Modem"
+.Ln3: .asciz "Wi-Fi", "Wi-Fi"
+.Ln4: .asciz "Bluetooth", "Bluetooth"
+.Ln5: .asciz "NFC", "NFC"
+.Ln6: .asciz "GPS / Capteurs", "GPS / Sensors"
+.Ln7: .asciz "GPU / SoC", "GPU / SoC"
 
-.Ls1_sub_hdr:   .asciz "CONSO TEMPS RÉEL PAR COMPOSANT"
-.Ls1_pp:        .asciz "POWER PROFILE"
-.Ls1_cal:       .asciz "AUTO-CALIBRÉ"
-.Ls1_sys:       .asciz "SYSTÈME"
+.Ls1_sub_hdr:   .asciz "CONSO TEMPS RÉEL PAR COMPOSANT", "REAL-TIME POWER BY COMPONENT"
+.Ls1_pp:        .asciz "POWER PROFILE", "POWER PROFILE"
+.Ls1_cal:       .asciz "AUTO-CALIBRÉ", "AUTO-CALIBRATED"
+.Ls1_sys:       .asciz "SYSTÈME", "SYSTEM"
 .Ls1_mw:        .asciz "mW"
 .Ls1_dot:       .asciz " • "
-.Ls1_lum:       .asciz "Lum. "
-.Ls1_cpu_frq:   .asciz "Charge fréq. "
-.Ls1_data:      .asciz "Actif (Data)"
-.Ls1_actif:     .asciz "Actif"
-.Ls1_desact:    .asciz "Désactivé"
-.Ls1_veille:    .asciz "Veille"
-.Ls1_gps_act:   .asciz "GPS actif"
+.Ls1_lum:       .asciz "Lum. ", "Bri. "
+.Ls1_cpu_frq:   .asciz "Charge fréq. ", "CPU load "
+.Ls1_data:      .asciz "Actif (Data)", "Active (Data)"
+.Ls1_actif:     .asciz "Actif", "Active"
+.Ls1_desact:    .asciz "Désactivé", "Disabled"
+.Ls1_veille:    .asciz "Veille", "Standby"
+.Ls1_gps_act:   .asciz "GPS actif", "GPS active"
 .Ls1_gpu_sub:   .asciz "GPU • RAM • Audio"
-.Ls1_hist_hdr:  .asciz "HISTORIQUE ULTRA-OPTIMISÉ (RING-BUFFER 24 B/MIN)"
+.Ls1_hist_hdr:  .asciz "HISTORIQUE ULTRA-OPTIMISÉ (RING-BUFFER 24 B/MIN)", "ULTRA-OPTIMIZED HISTORY (24 B/MIN RING BUFFER)"
 .Ls1_1h:        .asciz "1H"
 .Ls1_6h:        .asciz "6H"
 .Ls1_24h:       .asciz "24H"
-.Ls1_7j:        .asciz "7J"
-.Ls1_mpow:      .asciz "Puissance (W)"
-.Ls1_mcmp:      .asciz "Composants"
-.Ls1_mbat:      .asciz "Batterie %/°C"
+.Ls1_7j:        .asciz "7J", "7D"
+.Ls1_mpow:      .asciz "Puissance (W)", "Power (W)"
+.Ls1_mcmp:      .asciz "Composants", "Components"
+.Ls1_mbat:      .asciz "Batterie %/°C", "Battery %/°C"
 .Ls1_in_sp:     .asciz "In "
 .Ls1_bat_sp:    .asciz "Bat "
 .Ls1_sys_sp:    .asciz "Sys "
@@ -2590,46 +2640,50 @@ render_settings_modal:
 .Ls1_degc:      .asciz "°C"
 .Ls1_cpu_s:     .asciz "CPU"
 .Ls1_mod_s:     .asciz "Modem"
-.Ls1_aut_s:     .asciz "Autre"
+.Ls1_aut_s:     .asciz "Autre", "Other"
 .Ls1_60d:       .asciz "60°"
 .Ls1_30d:       .asciz "30°"
 .Ls1_0d:        .asciz "0°"
-.Ls1_collect:   .asciz "Collecte de l'historique en cours…"
+.Ls1_collect:   .asciz "Collecte de l'historique en cours…", "Collecting history data…"
 .Ls1_0w:        .asciz "0W"
 .Ls1_100p:      .asciz "100%"
 .Ls1_50p:       .asciz "50%"
 .Ls1_0p:        .asciz "0%"
-.Ls1_rb_pfx:    .asciz "Ring-Buffer binaire 24 B/min • "
+.Ls1_rb_pfx:    .asciz "Ring-Buffer binaire 24 B/min • ", "Binary Ring-Buffer 24 B/min • "
 .Ls1_pts:       .asciz " pts • "
-.Ls1_ko_max:    .asciz " Ko / 240 Ko max"
-.Ls1_apps_hdr:  .asciz "APPLICATIONS & BILAN CUMULÉ"
-.Ls1_loading:   .asciz "Chargement du bilan matériel…"
-.Ls1_perm_btn:  .asciz "Autoriser Accès Utilisation"
-.Ls1_sub_cum:   .asciz "SOUS-SYSTÈMES CUMULÉS (mAh)"
-.Ls1_top_apps:  .asciz "TOP APPLICATIONS"
+.Ls1_ko_max:    .asciz " Ko / 240 Ko max", " KB / 240 KB max"
+.Ls1_apps_hdr:  .asciz "APPLICATIONS & BILAN CUMULÉ", "APPS & CUMULATIVE DRAIN"
+.Ls1_loading:   .asciz "Chargement du bilan matériel…", "Loading hardware report…"
+.Ls1_perm_btn:  .asciz "Autoriser Accès Utilisation", "Grant Usage Access"
+.Ls1_sub_cum:   .asciz "SOUS-SYSTÈMES CUMULÉS (mAh)", "CUMULATIVE SUBSYSTEMS (mAh)"
+.Ls1_top_apps:  .asciz "TOP APPLICATIONS", "TOP APPS"
 .Ls1_sp_mah:    .asciz " mAh"
 .Ls1_mah_dot:   .asciz " mAh • "
 
-.Lsm_title:     .asciz "Paramètres Reborne"
+.Lsm_title:     .asciz "Paramètres Reborne", "Reborne Settings"
 .Lsm_x:         .asciz "×"
-.Lsm_amoled:    .asciz "Thème AMOLED pur (#000000)"
-.Lsm_amoled_s:  .asciz "Fond noir pur économie OLED"
-.Lsm_fullhw:    .asciz "Schéma matériel complet"
-.Lsm_fullhw_s:  .asciz "Affiche toutes les puces du PCB (y compris en veille)"
-.Lsm_overlay:   .asciz "Overlay flottant temps réel"
-.Lsm_overlay_s: .asciz "Pilule puissance par-dessus vos applis"
-.Lsm_opacity:   .asciz "Opacité de l'overlay"
-.Lsm_notif:     .asciz "Notification permanente"
-.Lsm_notif_s:   .asciz "Télémétrie continue + alerte tension"
-.Lsm_rate:      .asciz "Fréquence de rafraîchissement"
+.Lsm_amoled:    .asciz "Thème AMOLED pur (#000000)", "Pure AMOLED Theme (#000000)"
+.Lsm_amoled_s:  .asciz "Fond noir pur économie OLED", "True black background for OLED power saving"
+.Lsm_fullhw:    .asciz "Schéma matériel complet", "Full Hardware Schematic"
+.Lsm_fullhw_s:  .asciz "Affiche toutes les puces du PCB (y compris en veille)", "Show all detected PCB chips (including standby)"
+.Lsm_overlay:   .asciz "Overlay flottant temps réel", "Live Floating Overlay"
+.Lsm_overlay_s: .asciz "Pilule puissance par-dessus vos applis", "Floating power pill over your apps"
+.Lsm_opacity:   .asciz "Opacité de l'overlay", "Overlay opacity"
+.Lsm_notif:     .asciz "Notification permanente", "Persistent Notification"
+.Lsm_notif_s:   .asciz "Télémétrie continue + alerte tension", "Continuous telemetry + voltage alert"
+.Lsm_rate:      .asciz "Fréquence de rafraîchissement", "Refresh rate"
 .Lsm_05s:       .asciz "0.5s"
 .Lsm_10s:       .asciz "1.0s"
 .Lsm_20s:       .asciz "2.0s"
-.Lsm_adb_hdr:   .asciz "Mode ADB matériel (sans Shizuku)"
-.Lsm_adb_btn:   .asciz "Copier la commande ADB"
-.Lsm_wid_hdr:   .asciz "Widgets écran d'accueil & Historique"
+.Lsm_adb_hdr:   .asciz "Mode ADB matériel (sans Shizuku)", "Hardware ADB Mode (no Shizuku)"
+.Lsm_adb_btn:   .asciz "Copier la commande ADB", "Copy ADB Command"
+.Lsm_wid_hdr:   .asciz "Widgets écran d'accueil & Historique", "Home Screen Widgets & History"
 .Lsm_w21:       .asciz "Widget 2×1"
 .Lsm_w41:       .asciz "Widget 4×1"
-.Lsm_clr:       .asciz "Vider hist."
+.Lsm_clr:       .asciz "Vider hist.", "Clear hist."
+.Lsm_lang:      .asciz "Langue", "Language"
+.Lsm_lauto:     .asciz "Auto"
+.Lsm_lfr:       .asciz "Français"
+.Lsm_len:       .asciz "English"
 
 .section .note.GNU-stack,"",%progbits

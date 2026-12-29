@@ -52,7 +52,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private volatile boolean vsyncScheduled, vsyncDirty, flinging, renderBusy;
     private volatile int pollGen, activeTab, histRangeIdx, histMode, topInsetPx, botInsetPx;
     private boolean amoled, flowDetailed, flowFullHw, showSettings, pendingOverlay;
-    private int overlayAlpha = 90;
+    private int overlayAlpha = 90, langMode = I18n.LANG_AUTO;
     private long cachedPollMs = 1000L, lastWidgetMs, lastHistMs, lastAnimMs;
     private int phaseMilli = 0;
     private TelemetrySnapshot lastSnap;
@@ -63,6 +63,8 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         amoled = RebornPrefs.isAmoled(this);
         flowDetailed = RebornPrefs.isFlowDetailed(this);
         flowFullHw = RebornPrefs.isFlowFullHw(this);
+        langMode = RebornPrefs.getLangMode(this);
+        I18n.sync(this);
         overlayAlpha = RebornPrefs.getOverlayAlpha(this);
         cachedPollMs = RebornPrefs.getPollIntervalMs(this);
         mainH = new Handler(Looper.getMainLooper());
@@ -138,7 +140,9 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 | (ShizukuBridge.isBinderAlive() ? 64 : 0)
                 | (showSettings ? 128 : 0)
                 | (activeTab == 1 ? 256 : 0)
-                | (flowFullHw ? 512 : 0);
+                | (flowFullHw ? 512 : 0)
+                | (I18n.isEn() ? 1024 : 0)
+                | ((langMode & 3) << 11);
         NativeCore.nativeUiSetPrefs(flags, overlayAlpha, (int) cachedPollMs);
     }
 
@@ -289,7 +293,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 histMode = act - 11; refreshHistoryAsync();
                 break;
             case 14:
-                toast("Actualisation du bilan…");
+                toast(I18n.t("Actualisation du bilan…", "Refreshing report…"));
                 refreshHistoryAsync();
                 refreshConsoAsync(true);
                 break;
@@ -319,11 +323,11 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 break;
             case 22:
                 ClipboardManager cb = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                if (cb != null) { cb.setPrimaryClip(ClipData.newPlainText("Reborne ADB", AdbBridge.ADB_COMMAND)); toast("Commande ADB copiée !"); }
+                if (cb != null) { cb.setPrimaryClip(ClipData.newPlainText("Reborne ADB", AdbBridge.ADB_COMMAND)); toast(I18n.t("Commande ADB copiée !", "ADB command copied!")); }
                 break;
             case 23:
                 HistoryStore.get(this).clear();
-                toast("Historique vidé (0 Ko)");
+                toast(I18n.t("Historique vidé (0 Ko)", "History cleared (0 KB)"));
                 if (activeTab == 1) refreshHistoryAsync();
                 break;
             case 24: pinWidget(WidgetMiniProvider.class); break;
@@ -345,6 +349,21 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 }
                 pushPrefs();
                 requestRender();
+                break;
+            case 30: case 31: case 32:
+                langMode = act - 30;
+                RebornPrefs.setLangMode(this, langMode);
+                I18n.sync(this);
+                pushPrefs();
+                if (lastSnap != null) pushTelemetry(lastSnap);
+                requestRender();
+                if (OverlayService.isRunning()) startService(new Intent(this, OverlayService.class).setAction(OverlayService.ACTION_REFRESH_THEME));
+                if (pollH != null) {
+                    final int genNow = ++pollGen;
+                    pollH.removeCallbacksAndMessages(null);
+                    pollH.post(new Runnable() { @Override public void run() { runPollTick(genNow); } });
+                }
+                if (activeTab == 1) refreshConsoAsync(true);
                 break;
             case 27:
                 flinging = false;
@@ -459,7 +478,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 int[] vals = new int[(sCnt + aCnt) * 2];
                 StringBuilder sb = new StringBuilder(512);
                 String src = r.fromBatteryStats ? ("BatteryStats (" + r.sourceLabel + ") • " + Math.round(r.totalDrainMah) + " mAh")
-                        : (r.needsUsagePermission ? "Autorisez l'accès utilisation pour voir vos applis"
+                        : (r.needsUsagePermission ? I18n.t("Autorisez l'accès utilisation pour voir vos applis", "Grant Usage Access to view per-app drain")
                         : ("UsageStats 24h • ~" + Math.round(r.totalDrainMah) + " mAh"));
                 sb.append(src).append('\0');
                 for (int i = 0; i < sCnt; i++) {
@@ -478,7 +497,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 NativeCore.nativeUiUpdateConso(fl, (int) Math.round(r.totalDrainMah * 10.0), sCnt, aCnt,
                         vals, sb.toString().getBytes(StandardCharsets.UTF_8));
                 requestRender();
-                if (force) mainH.post(new Runnable() { @Override public void run() { toast("Bilan actualisé"); } });
+                if (force) mainH.post(new Runnable() { @Override public void run() { toast(I18n.t("Bilan actualisé", "Report updated")); } });
             }
         }, "reborne-conso");
         t.setDaemon(true);
@@ -486,9 +505,11 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     }
 
     private void pushTelemetry(TelemetrySnapshot s) {
-        boolean wlc = (s.pluggedType & BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0 || s.activeProtocol.contains("Sans-fil");
+        boolean wlc = (s.pluggedType & BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0
+                || s.activeProtocol.contains("Sans-fil") || s.activeProtocol.contains("Wireless");
         boolean directPps = s.plugged && (s.activeProtocol.contains("PPS")
-                || s.protocolBadges.contains("Charge Directe (2:1)") || s.protocolBadges.contains("PD PPS Actif"));
+                || s.protocolBadges.contains("Charge Directe (2:1)") || s.protocolBadges.contains("Direct Charge (2:1)")
+                || s.protocolBadges.contains("PD PPS Actif") || s.protocolBadges.contains("PD PPS Active"));
         SubsystemEstimator.Breakdown b = s.subsystems;
         long fl = (s.plugged ? 1L : 0L) | (wlc ? 2L : 0L) | (s.hasLiveVbus ? 4L : 0L)
                 | (s.hasLiveInputCurrent ? 8L : 0L) | (s.pInEstimated ? 16L : 0L) | (s.pSysEstimated ? 32L : 0L)
@@ -535,7 +556,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         if (s.gpuLoadEstimated) telBuf[0] |= 33554432L;
         if (s.cpuLoadMeasured) telBuf[0] |= 67108864L;
 
-        String tcpc = "USB-C", chgBuck = "", mainPmic = "", cpuBuck = "", dispBoost = "", pump = "Aucune", fg = "Fuel Gauge", soc = "SoC", wlcC = "Bobine Qi", fastIc = "";
+        String tcpc = "USB-C", chgBuck = "", mainPmic = "", cpuBuck = "", dispBoost = "", pump = I18n.t("Aucune", "None"), fg = "Fuel Gauge", soc = "SoC", wlcC = I18n.t("Bobine Qi", "Qi Coil"), fastIc = "";
         boolean hasPump = false, hasWlc = false;
         StringBuilder chipsSb = new StringBuilder();
         for (TelemetrySnapshot.ChipInfo c : s.chips) {
@@ -544,6 +565,11 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                     .replace("SG Micro ", "").replace("Unisoc ", "").replace("Orient-Chip ", "")
                     .replace("Samsung ", "").replace("Qualcomm ", "").replace("MediaTek ", "")
                     .replace(" (Adaptive Fast Charge)", "");
+            if (I18n.isEn()) {
+                m = m.replace("Écran/LED", "Display/LED").replace("Écran/IO", "Display/IO")
+                     .replace("Écran", "Display").replace("Rétroéclairage", "Backlight")
+                     .replace("Contrôleur", "Controller");
+            }
             if (rl.contains("usb-c") || rl.contains("tcpc")) tcpc = m;
             else if (rl.contains("direct") || rl.contains("pps")) { pump = m; hasPump = true; }
             else if (rl.contains("sans-fil") || rl.contains("wlc")) { wlcC = m; hasWlc = true; }
@@ -576,7 +602,14 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 if (sb.length() > 0) { tmp = sb.toString(); tmpDeci = Math.round(mx * 10f); }
             }
             String det = c.details == null ? "" : c.details;
-            chipsSb.append(c.role).append('|').append(c.model).append('|').append(det)
+            String dispRole = trChipRole(c.role);
+            String dispModel = I18n.isEn() ? c.model.replace("Écran/LED", "Display/LED").replace("Écran/IO", "Display/IO")
+                    .replace("Écran", "Display").replace("Rétroéclairage", "Backlight").replace("Contrôleur", "Controller")
+                    .replace("Sans-fil", "Wireless") : c.model;
+            if (I18n.isEn()) {
+                det = det.replace("Régulateur CPU intégré", "Integrated CPU regulator").replace("Bus Interne", "Internal Bus");
+            }
+            chipsSb.append(dispRole).append('|').append(dispModel).append('|').append(det)
                    .append('|').append(tmp).append('|').append(tmpDeci).append('\n');
         }
         String buck = !chgBuck.isEmpty() ? chgBuck : (!mainPmic.isEmpty() ? mainPmic : "PMIC Buck");
@@ -590,11 +623,11 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
 
         StringBuilder chassisSb = new StringBuilder();
         if (!Float.isNaN(s.tempSkinC) || !Float.isNaN(s.tempDispC)) {
-            chassisSb.append("Sondes châssis : ");
+            chassisSb.append(I18n.t("Sondes châssis : ", "Chassis sensors: "));
             if (!Float.isNaN(s.tempSkinC)) chassisSb.append("Skin ").append(Fmt.f1(s.tempSkinC)).append("°C");
             if (!Float.isNaN(s.tempDispC)) {
                 if (!Float.isNaN(s.tempSkinC)) chassisSb.append(" • ");
-                chassisSb.append("Écran ").append(Fmt.f1(s.tempDispC)).append("°C");
+                chassisSb.append(I18n.t("Écran ", "Display ")).append(Fmt.f1(s.tempDispC)).append("°C");
             }
         }
 
@@ -603,7 +636,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                   .append(s.activeProtocol).append('\0')                               // 1
                   .append(s.throttleReason == null ? "" : s.throttleReason).append('\0') // 2
                   .append(s.statusStr).append('\0')                                    // 3
-                  .append(s.techStr).append(" • Santé: ").append(s.healthStr).append('\0') // 4
+                  .append(s.techStr).append(I18n.t(" • Santé: ", " • Health: ")).append(s.healthStr).append('\0') // 4
                   .append(joinPipe(s.protocolBadges)).append('\0')                     // 5
                   .append(s.pdProfiles.isEmpty() ? "" : ("PDO: " + join(s.pdProfiles))).append('\0') // 6
                   .append(tcpc).append('\0').append(buck).append('\0').append(pump).append('\0')     // 7..9
@@ -632,23 +665,38 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         return sb.toString();
     }
 
+    private static String trChipRole(String role) {
+        if (!I18n.isEn() || role == null) return role;
+        if ("Contrôleur USB-C / PD".equals(role)) return "USB-C / PD Controller";
+        if ("Chargeur Direct / PPS".equals(role)) return "Direct / PPS Charge Pump";
+        if ("Fuel Gauge (Jauge)".equals(role)) return "Fuel Gauge IC";
+        if ("Chargeur Sans-Fil (WLC)".equals(role)) return "Wireless Charger (WLC)";
+        if ("PMIC Chargeur (Buck)".equals(role)) return "Charger PMIC (Buck)";
+        if ("PMIC Principal".equals(role)) return "Main PMIC";
+        if ("Charge Rapide (AFC)".equals(role)) return "Fast Charge IC (AFC)";
+        if ("Régulateur CPU (Buck)".equals(role)) return "CPU DVFS Buck Regulator";
+        if ("Convertisseur Boost (Écran)".equals(role)) return "Display Boost / Backlight";
+        if ("SoC / Plateforme".equals(role)) return "SoC / Platform";
+        return role;
+    }
+
     // ---- OS ACTIONS ----
 
     private void handleShizukuTap() {
         if (PowerCollector.isRootGranted()) {
-            toast("Mode ROOT actif (UID 0)");
+            toast(I18n.t("Mode ROOT actif (UID 0)", "ROOT mode active (UID 0)"));
             pendingElevReset = true;
             return;
         }
         pendingElevReset = true;
         if (AdbBridge.isReady()) {
-            toast("Tentative Root (sinon ADB UID " + AdbBridge.getUid() + ")…");
+            toast(I18n.t("Tentative Root (sinon ADB UID ", "Trying Root (else ADB UID ") + AdbBridge.getUid() + ")…");
             return;
         }
         ShizukuBridge.tryRequestBinder(this);
-        if (ShizukuBridge.isReady()) { toast("Shizuku actif"); return; }
+        if (ShizukuBridge.isReady()) { toast(I18n.t("Shizuku actif", "Shizuku active")); return; }
         if (ShizukuBridge.isBinderAlive()) ShizukuBridge.requestPermission(102);
-        else toast("Demande Root… (ou ouvrez ⚙ pour ADB)");
+        else toast(I18n.t("Demande Root… (ou ouvrez ⚙ pour ADB)", "Requesting Root… (or open ⚙ for ADB)"));
     }
 
     private void toggleNotif() {
@@ -673,7 +721,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private void reqOverlay() {
         if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
             pendingOverlay = true;
-            toast("Autorisez la superposition pour Reborne");
+            toast(I18n.t("Autorisez la superposition pour Reborne", "Grant overlay permission for Reborne"));
             try { startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))); }
             catch (Throwable ignored) {}
             return;
@@ -694,7 +742,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 return;
             }
         }
-        toast("Ajoutez le widget depuis votre écran d'accueil");
+        toast(I18n.t("Ajoutez le widget depuis votre écran d'accueil", "Add the widget from your home screen"));
     }
 
     @Override

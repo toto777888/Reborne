@@ -47,6 +47,14 @@ public final class RebornPrefs {
     public static boolean isFlowFullHw(Context ctx) { return sp(ctx).getBoolean("flow_full_hw", false); }
     public static void setFlowFullHw(Context ctx, boolean v) { sp(ctx).edit().putBoolean("flow_full_hw", v).apply(); }
 
+    public static int getLangMode(Context ctx) {
+        int m = sp(ctx).getInt("lang_mode", I18n.LANG_AUTO);
+        return (m < 0 || m > 2) ? I18n.LANG_AUTO : m;
+    }
+    public static void setLangMode(Context ctx, int mode) {
+        sp(ctx).edit().putInt("lang_mode", Math.max(0, Math.min(2, mode))).apply();
+    }
+
     public static float getCalibBaseMw(Context ctx) { return sp(ctx).getFloat("cal_base_mw", 550f); }
     public static float getCalibScreenMw(Context ctx) { return sp(ctx).getFloat("cal_screen_mw", 950f); }
     public static int getCalibCount(Context ctx) { return sp(ctx).getInt("cal_count", 0); }

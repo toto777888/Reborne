@@ -17,6 +17,7 @@ public final class WidgetUpdater {
     private WidgetUpdater() {}
 
     public static void updateAll(Context ctx, TelemetrySnapshot snap) {
+        I18n.sync(ctx);
         if (snap == null) {
             snap = RebornPrefs.loadCachedSnapshotIfFresh(ctx, 15_000L);
             if (snap == null) {
@@ -83,7 +84,7 @@ public final class WidgetUpdater {
                 RebornPrefs.isAmoled(ctx) ? R.drawable.widget_bg_amoled : R.drawable.widget_bg);
 
         if (s.isThrottled && s.throttlePercent > 0) {
-            rv.setTextViewText(R.id.w_full_proto, "⚠ Bridé -" + s.throttlePercent + "% • " + s.activeProtocol);
+            rv.setTextViewText(R.id.w_full_proto, I18n.t("⚠ Bridé -", "⚠ Throttled -") + s.throttlePercent + "% • " + s.activeProtocol);
             rv.setTextColor(R.id.w_full_proto, 0xFFF59E0B);
         } else {
             rv.setTextViewText(R.id.w_full_proto, s.activeProtocol);
@@ -96,7 +97,7 @@ public final class WidgetUpdater {
             rv.setTextViewText(R.id.w_full_in_sub, Fmt.v2(s.vInUv) + "•" + ((s.iInUa > 0 || s.hasLiveInputCurrent) ? Fmt.a2(s.iInUa) : "—"));
         } else {
             rv.setTextViewText(R.id.w_full_in_w, "0.0W");
-            rv.setTextViewText(R.id.w_full_in_sub, "Débranché");
+            rv.setTextViewText(R.id.w_full_in_sub, I18n.t("Débranché", "Unplugged"));
         }
 
         rv.setTextViewText(R.id.w_full_bat_w, (s.pBatMw >= 0 ? "+" : "-") + Fmt.w(Math.abs(s.pBatMw)));
@@ -109,7 +110,7 @@ public final class WidgetUpdater {
         long eff = s.effPmicPermille >= 0 ? s.effPmicPermille : s.effGlobalPermille;
         boolean est = s.effPmicPermille >= 0 ? s.isEffPmicEstimated() : s.pInEstimated;
         rv.setTextViewText(R.id.w_full_eff_sub, (s.plugged && eff >= 0) ? ("η " + (est ? "~" : "") + Fmt.d1(eff) + "%")
-                : (s.rBatMohm > 0 ? ("Ri " + s.rBatMohm + "mΩ") : (s.plugged ? "η —" : "Sur bat.")));
+                : (s.rBatMohm > 0 ? ("Ri " + s.rBatMohm + "mΩ") : (s.plugged ? "η —" : I18n.t("Sur bat.", "On bat."))));
 
         rv.setOnClickPendingIntent(R.id.w_full_root, openPi(ctx));
         rv.setOnClickPendingIntent(R.id.w_full_refresh, refPi(ctx, WidgetFullProvider.class, 12));

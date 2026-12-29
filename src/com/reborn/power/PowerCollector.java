@@ -555,7 +555,9 @@ public final class PowerCollector {
         // so pass 0 for vInMaxUv into ASM rIn drop fallback (only dynamic dV/dI is valid on PPS).
         boolean ppsMode = snap.activeProtocol.contains("PPS")
                 || snap.protocolBadges.contains("Charge Directe (2:1)")
-                || snap.protocolBadges.contains("PD PPS Actif");
+                || snap.protocolBadges.contains("Direct Charge (2:1)")
+                || snap.protocolBadges.contains("PD PPS Actif")
+                || snap.protocolBadges.contains("PD PPS Active");
 
         // Invoke Pure-Assembly Fixed-Point Physics Engine!
         asmIn[0] = snap.vInUv;
@@ -621,7 +623,9 @@ public final class PowerCollector {
         // - Standard 5V Buck: ~91%
         boolean isDirectPps = snap.activeProtocol.contains("PPS")
                 || snap.protocolBadges.contains("Charge Directe (2:1)")
-                || snap.protocolBadges.contains("PD PPS Actif");
+                || snap.protocolBadges.contains("Direct Charge (2:1)")
+                || snap.protocolBadges.contains("PD PPS Actif")
+                || snap.protocolBadges.contains("PD PPS Active");
         long nomEffPct = isDirectPps ? 96L : (snap.vInUv >= 7_500_000L ? 90L : 91L);
 
         if (snap.plugged && snap.pInMw <= 50L && snap.pBatOutMw < 150L) {
@@ -1316,7 +1320,7 @@ public final class PowerCollector {
         boolean osOverheat = (healthCode == BatteryManager.BATTERY_HEALTH_OVERHEAT);
         boolean osCold = (healthCode == BatteryManager.BATTERY_HEALTH_COLD);
         boolean halThermalActive = (thermalStatus >= 1) || osOverheat || (halCoolMax > 0);
-        boolean statusNotCharging = "En pause".equals(snap.statusStr)
+        boolean statusNotCharging = "En pause".equals(snap.statusStr) || "Paused".equals(snap.statusStr)
                 || androidStatus == BatteryManager.BATTERY_STATUS_NOT_CHARGING;
 
         // Thermal cutoff / pause below 98% SoC confirmed by phone's own ThermalHAL / PowerManager / BatteryHealth!
@@ -1346,7 +1350,9 @@ public final class PowerCollector {
         // Detect High-Voltage Fast Charge (9V/12V/15V/20V PD / QC) and Variable-Voltage PPS
         boolean isPpsActive = snap.activeProtocol.contains("PPS")
                 || snap.protocolBadges.contains("PD PPS Actif")
+                || snap.protocolBadges.contains("PD PPS Active")
                 || snap.protocolBadges.contains("Charge Directe (2:1)")
+                || snap.protocolBadges.contains("Direct Charge (2:1)")
                 || (snap.vInMaxUv > 9_500_000L && emaVInUv >= 7_500_000L);
         boolean isHvFastCharge = (emaVInUv >= 7_200_000L) || (snap.vInMaxUv >= 7_500_000L && !snap.hasLiveVbus);
 
@@ -1385,7 +1391,7 @@ public final class PowerCollector {
         if (thermalChargeCutoff) {
             rawHit = true;
             rawPct = 100;
-            rawReason = "Protection thermique " + thermDetail + " — charge suspendue";
+            rawReason = I18n.t("Protection thermique ", "Thermal protection ") + thermDetail + I18n.t(" — charge suspendue", " — charging paused");
         } else if (!isRealPause && !isRealCvTaper) {
             if (snap.aiclActive && snap.iInMaxUa > 0 && snap.iInputLimitUa > 0) {
                 int pct = (int) Math.round(100.0 * (snap.iInMaxUa - snap.iInputLimitUa) / snap.iInMaxUa);
@@ -1395,7 +1401,7 @@ public final class PowerCollector {
                     String vStr = snap.hasLiveVbus
                             ? (" (VBUS " + Fmt.v2(emaVInUv) + ", AICL " + (snap.iInputLimitUa / 1000L) + "mA/" + (snap.iInMaxUa / 1000L) + "mA)")
                             : (" (AICL " + (snap.iInputLimitUa / 1000L) + "mA/" + (snap.iInMaxUa / 1000L) + "mA)");
-                    rawReason = "Chute de tension borne/câble" + vStr;
+                    rawReason = I18n.t("Chute de tension borne/câble", "Charger/cable voltage drop") + vStr;
                 }
             } else if ((vbusSag && (inputCurrReduced || !isHvFastCharge)) || severeVbusSag) {
                 int pct = (!isHvFastCharge && snap.iInMaxUa > 0 && emaIInUa > 0 && emaIInUa < snap.iInMaxUa)
@@ -1405,7 +1411,7 @@ public final class PowerCollector {
                     rawHit = true;
                     rawPct = Math.max(5, Math.min(99, pct));
                     String extraTherm = (thermalStatus >= 2 || thermalCcThrottled) ? (" + " + thermDetail) : "";
-                    rawReason = "Tension borne trop basse (" + Fmt.v2(emaVInUv) + " vs " + Fmt.v1(snap.vInMaxUv) + ")" + extraTherm;
+                    rawReason = I18n.t("Tension borne trop basse (", "Input voltage too low (") + Fmt.v2(emaVInUv) + " vs " + Fmt.v1(snap.vInMaxUv) + ")" + extraTherm;
                 }
             } else if (halThermalActive && (thermalCcThrottled || thermalStatus >= 2 || osOverheat)) {
                 int pct;
@@ -1419,14 +1425,14 @@ public final class PowerCollector {
                 }
                 rawHit = true;
                 rawPct = Math.max(15, Math.min(99, pct));
-                rawReason = "Protection thermique " + thermDetail;
+                rawReason = I18n.t("Protection thermique ", "Thermal protection ") + thermDetail;
             } else if (osCold) {
                 int pct = (!isHvFastCharge && inputCurrReduced && snap.iInMaxUa > 0)
                         ? (int) Math.round(100.0 * (snap.iInMaxUa - emaIInUa) / snap.iInMaxUa)
                         : 50;
                 rawHit = true;
                 rawPct = Math.max(15, Math.min(99, pct));
-                rawReason = "Température batterie basse — COLD (" + Fmt.d1(snap.tempDeciC) + "°C)";
+                rawReason = I18n.t("Température batterie basse — COLD (", "Low battery temp — COLD (") + Fmt.d1(snap.tempDeciC) + "°C)";
             } else if (!isHighSoc && !isHvFastCharge && !isPpsActive && inputCurrReduced) {
                 int pct = (int) Math.round(100.0 * (snap.iInMaxUa - emaIInUa) / snap.iInMaxUa);
                 if (pct >= minGenericPct) {
@@ -1434,7 +1440,8 @@ public final class PowerCollector {
                     rawPct = Math.min(99, pct);
                     String nc = extra.get("USB_non_compliant");
                     boolean nonComp = nc != null && nc.contains("missing_rp");
-                    rawReason = (nonComp ? "Câble/chargeur USB-C non conforme (" : "Chargeur ou câble limité (")
+                    rawReason = (nonComp ? I18n.t("Câble/chargeur USB-C non conforme (", "Non-compliant USB-C cable/charger (")
+                            : I18n.t("Chargeur ou câble limité (", "Limited charger or cable ("))
                             + Fmt.a2(emaIInUa) + " / " + Fmt.a2(snap.iInMaxUa) + ")";
                 }
             } else if (!isHighSoc) {
@@ -1442,7 +1449,7 @@ public final class PowerCollector {
                 if ("SDP".equalsIgnoreCase(usbType) && snap.iInMaxUa > 0 && snap.iInMaxUa <= 550_000L) {
                     rawHit = true;
                     rawPct = 67;
-                    rawReason = "Port USB lent (SDP 500 mA max — câble data / PC)";
+                    rawReason = I18n.t("Port USB lent (SDP 500 mA max — câble data / PC)", "Slow USB port (SDP 500 mA max — PC / data cable)");
                 }
             }
         }
@@ -1480,7 +1487,7 @@ public final class PowerCollector {
 
     private static String buildThermalDetail(int thermalStatus, String hotSensor, String coolSummary, int batDeciC) {
         StringBuilder sb = new StringBuilder("ThermalHAL");
-        if (thermalStatus > 0) sb.append(" Niv.").append(thermalStatus);
+        if (thermalStatus > 0) sb.append(I18n.t(" Niv.", " Lvl.")).append(thermalStatus);
         sb.append(" (");
         if (hotSensor != null && !hotSensor.isEmpty()) {
             sb.append(hotSensor);
@@ -1508,8 +1515,8 @@ public final class PowerCollector {
                                           Map<String, String> activeInput, String activeInputName,
                                           Map<String, String> extra, boolean isWireless) {
         if (!snap.plugged) {
-            snap.activeProtocol = "Sur batterie";
-            snap.protocolBadges.add("Débranché");
+            snap.activeProtocol = I18n.t("Sur batterie", "On battery");
+            snap.protocolBadges.add(I18n.t("Débranché", "Unplugged"));
             return;
         }
 
@@ -1518,44 +1525,41 @@ public final class PowerCollector {
         for (Map.Entry<String, Map<String, String>> e : psyMap.entrySet()) {
             if ("1".equals(e.getValue().get("POWER_SUPPLY_ONLINE")) && isPumpPsy(e.getKey())) {
                 hasDirectPump = true;
-                addUnique(snap.protocolBadges, "Charge Directe (2:1)");
+                addUnique(snap.protocolBadges, I18n.t("Charge Directe (2:1)", "Direct Charge (2:1)"));
                 if (!isWireless && primary.isEmpty()) {
-                    primary = e.getKey().toLowerCase(Locale.US).contains("vooc") ? "SuperVOOC / VOOC" : "Charge Directe (PPS)";
+                    primary = e.getKey().toLowerCase(Locale.US).contains("vooc") ? "SuperVOOC / VOOC" : I18n.t("Charge Directe (PPS)", "Direct Charge (PPS)");
                 }
                 break;
             }
         }
 
         if (isWireless) {
-            // Wireless Qi charging: NEVER inspect USB/TCPM nodes or fall back to "USB Standard"!
             String details = extra.get("BAT_charge_details");
             if (details != null && details.startsWith("A:")) {
                 String[] parts = details.substring(2).trim().split(",");
                 if (parts.length >= 1) {
                     String raw = parts[0].trim().toUpperCase(Locale.US);
-                    if (raw.contains("WLC_EPP") || raw.contains("EPP")) primary = "Sans-fil Qi EPP";
-                    else if (raw.contains("WLC_BPP") || raw.contains("BPP")) primary = "Sans-fil Qi BPP";
-                    else if (raw.contains("WLC_EXT") || raw.contains("WLC_PRO")) primary = "Sans-fil Qi Rapide";
-                    else if (raw.contains("WLC") || raw.contains("WIRELESS")) primary = "Sans-fil (Qi)";
+                    if (raw.contains("WLC_EPP") || raw.contains("EPP")) primary = I18n.t("Sans-fil Qi EPP", "Wireless Qi EPP");
+                    else if (raw.contains("WLC_BPP") || raw.contains("BPP")) primary = I18n.t("Sans-fil Qi BPP", "Wireless Qi BPP");
+                    else if (raw.contains("WLC_EXT") || raw.contains("WLC_PRO")) primary = I18n.t("Sans-fil Qi Rapide", "Fast Wireless Qi");
+                    else if (raw.contains("WLC") || raw.contains("WIRELESS")) primary = I18n.t("Sans-fil (Qi)", "Wireless (Qi)");
                 }
             }
             if (primary.isEmpty()) {
                 boolean epp = hasDirectPump || snap.vInUv >= 7_500_000L || snap.vInMaxUv >= 8_000_000L;
-                primary = epp ? "Sans-fil Qi EPP" : "Sans-fil (Qi)";
+                primary = epp ? I18n.t("Sans-fil Qi EPP", "Wireless Qi EPP") : I18n.t("Sans-fil (Qi)", "Wireless (Qi)");
             }
-            addUnique(snap.protocolBadges, "Sans-fil Qi");
+            addUnique(snap.protocolBadges, I18n.t("Sans-fil Qi", "Wireless Qi"));
             if (snap.vInUv >= 7_500_000L || snap.vInMaxUv >= 8_000_000L) {
-                addUnique(snap.protocolBadges, "EPP Haute Tension");
+                addUnique(snap.protocolBadges, I18n.t("EPP Haute Tension", "EPP High Voltage"));
             }
         } else {
-            // Wired charging: check Direct Charge / PPS, TCPM / PD, QC/HVDCP, USB_TYPE
             Map<String, String> pps = psyMap.get("gcpm_pps");
             if (pps != null && "1".equals(pps.get("POWER_SUPPLY_ONLINE"))) {
                 primary = "USB PD PPS";
-                addUnique(snap.protocolBadges, "PD PPS Actif");
+                addUnique(snap.protocolBadges, I18n.t("PD PPS Actif", "PD PPS Active"));
             }
 
-            // Check TCPM / PD
             for (Map.Entry<String, Map<String, String>> e : psyMap.entrySet()) {
                 if (e.getKey().startsWith("tcpm-source-psy")) {
                     Map<String, String> m = e.getValue();
@@ -1567,8 +1571,8 @@ public final class PowerCollector {
                     }
                     String allUt = m.get("POWER_SUPPLY_USB_TYPE");
                     if (allUt != null) {
-                        if (allUt.contains("PD_PPS")) snap.protocolBadges.add("PPS Supporté");
-                        else if (allUt.contains("PD")) snap.protocolBadges.add("USB-PD Supporté");
+                        if (allUt.contains("PD_PPS")) snap.protocolBadges.add(I18n.t("PPS Supporté", "PPS Supported"));
+                        else if (allUt.contains("PD")) snap.protocolBadges.add(I18n.t("USB-PD Supporté", "USB-PD Supported"));
                     }
                 }
             }
@@ -1625,12 +1629,12 @@ public final class PowerCollector {
                 boolean hvLive = snap.hasLiveVbus && snap.vInUv >= 7_200_000L;
                 if (hvLive || (fOn && fUt != null && (fUt.contains("AFC") || fUt.contains("SFCP") || fUt.contains("PD") || fUt.contains("FAST")))) {
                     primary = (fUt != null && fUt.contains("PD")) ? "USB Power Delivery" : "Samsung AFC / Fast Charge";
-                    addUnique(snap.protocolBadges, "Charge Rapide");
+                    addUnique(snap.protocolBadges, I18n.t("Charge Rapide", "Fast Charge"));
                     if (hvLive) addUnique(snap.protocolBadges, "HV " + Fmt.v1(snap.vInUv));
                 }
             } else if (snap.hasLiveVbus && snap.vInUv >= 7_200_000L && (primary.isEmpty() || "USB Standard".equals(primary) || primary.contains("DCP"))) {
-                primary = "Charge Rapide HV (" + Fmt.v1(snap.vInUv) + ")";
-                addUnique(snap.protocolBadges, "Charge Rapide");
+                primary = I18n.t("Charge Rapide HV (", "HV Fast Charge (") + Fmt.v1(snap.vInUv) + ")";
+                addUnique(snap.protocolBadges, I18n.t("Charge Rapide", "Fast Charge"));
             }
 
             if (primary.isEmpty()) primary = "USB Standard";
@@ -1645,7 +1649,7 @@ public final class PowerCollector {
                     + " (" + Fmt.f1((snap.vInMaxUv / 1e6) * (snap.iInMaxUa / 1e6)) + "W)");
         }
         if (snap.aiclActive) {
-            addUnique(snap.protocolBadges, "AICL bridé " + (snap.iInputLimitUa / 1000L) + "mA");
+            addUnique(snap.protocolBadges, I18n.t("AICL bridé ", "AICL limited ") + (snap.iInputLimitUa / 1000L) + "mA");
         }
         if (!snap.chargeType.isEmpty()) {
             addUnique(snap.protocolBadges, "Mode " + snap.chargeType);
@@ -1654,15 +1658,15 @@ public final class PowerCollector {
 
     private void populateFallbackProtocols(TelemetrySnapshot snap) {
         if (!snap.plugged) {
-            snap.activeProtocol = "Sur batterie";
-            snap.protocolBadges.add("Débranché");
+            snap.activeProtocol = I18n.t("Sur batterie", "On battery");
+            snap.protocolBadges.add(I18n.t("Débranché", "Unplugged"));
             return;
         }
         if ((snap.pluggedType & BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0) {
-            snap.activeProtocol = "Sans-fil (Qi)";
-            snap.protocolBadges.add("Sans-fil");
+            snap.activeProtocol = I18n.t("Sans-fil (Qi)", "Wireless (Qi)");
+            snap.protocolBadges.add(I18n.t("Sans-fil", "Wireless"));
         } else if ((snap.pluggedType & BatteryManager.BATTERY_PLUGGED_USB) != 0) {
-            snap.activeProtocol = "USB SDP (Port PC)";
+            snap.activeProtocol = I18n.t("USB SDP (Port PC)", "USB SDP (PC Port)");
             snap.protocolBadges.add("USB Data/SDP");
         } else if ((snap.pluggedType & BatteryManager.BATTERY_PLUGGED_AC) != 0) {
             boolean hasAfc = false;
@@ -1674,19 +1678,20 @@ public final class PowerCollector {
                     || snap.pInMw >= 11_000L
                     || snap.pBatMw >= 9_500L;
             if (hvFast) {
-                snap.activeProtocol = hasAfc ? "Charge Rapide (Samsung AFC / HV)" : "Charge Rapide HV (PD / QC)";
-                snap.protocolBadges.add("Charge Rapide");
-                snap.protocolBadges.add(hasAfc ? "AFC / HV ~9V" : "Haute Tension");
+                snap.activeProtocol = hasAfc ? I18n.t("Charge Rapide (Samsung AFC / HV)", "Fast Charge (Samsung AFC / HV)")
+                        : I18n.t("Charge Rapide HV (PD / QC)", "HV Fast Charge (PD / QC)");
+                snap.protocolBadges.add(I18n.t("Charge Rapide", "Fast Charge"));
+                snap.protocolBadges.add(hasAfc ? "AFC / HV ~9V" : I18n.t("Haute Tension", "High Voltage"));
             } else {
-                snap.activeProtocol = "Adaptateur Secteur (DCP / 5V)";
-                snap.protocolBadges.add("Secteur AC");
-                if (hasAfc) snap.protocolBadges.add("AFC supporté");
+                snap.activeProtocol = I18n.t("Adaptateur Secteur (DCP / 5V)", "AC Wall Adapter (DCP / 5V)");
+                snap.protocolBadges.add(I18n.t("Secteur AC", "AC Mains"));
+                if (hasAfc) snap.protocolBadges.add(I18n.t("AFC supporté", "AFC supported"));
             }
         } else {
-            snap.activeProtocol = "Chargeur Connecté";
+            snap.activeProtocol = I18n.t("Chargeur Connecté", "Charger Connected");
         }
         if (snap.vInMaxUv > 0 && snap.iInMaxUa > 0) {
-            snap.protocolBadges.add("Négocié " + Fmt.v1(snap.vInMaxUv) + " • " + Fmt.a2(snap.iInMaxUa));
+            snap.protocolBadges.add(I18n.t("Négocié ", "Negotiated ") + Fmt.v1(snap.vInMaxUv) + " • " + Fmt.a2(snap.iInMaxUa));
         }
     }
 
@@ -2344,38 +2349,38 @@ public final class PowerCollector {
         if (u.contains("HVDCP")) return "Quick Charge 2.0 (HVDCP)";
         if (u.contains("DCP")) return "USB DCP (BC 1.2)";
         if (u.contains("CDP")) return "USB CDP (Data + Charge)";
-        if (u.contains("SDP")) return "USB SDP (Port PC)";
+        if (u.contains("SDP")) return I18n.t("USB SDP (Port PC)", "USB SDP (PC Port)");
         if (u.equals("C")) return "USB Type-C";
-        if (u.contains("WIRELESS") || u.contains("WLC")) return "Sans-fil (Qi)";
+        if (u.contains("WIRELESS") || u.contains("WLC")) return I18n.t("Sans-fil (Qi)", "Wireless (Qi)");
         return raw;
     }
 
     private static String mapStatus(int s) {
         switch (s) {
-            case BatteryManager.BATTERY_STATUS_CHARGING: return "En charge";
-            case BatteryManager.BATTERY_STATUS_DISCHARGING: return "Sur batterie";
-            case BatteryManager.BATTERY_STATUS_FULL: return "Chargée";
-            case BatteryManager.BATTERY_STATUS_NOT_CHARGING: return "En pause";
-            default: return "Inconnu";
+            case BatteryManager.BATTERY_STATUS_CHARGING: return I18n.t("En charge", "Charging");
+            case BatteryManager.BATTERY_STATUS_DISCHARGING: return I18n.t("Sur batterie", "On battery");
+            case BatteryManager.BATTERY_STATUS_FULL: return I18n.t("Chargée", "Full");
+            case BatteryManager.BATTERY_STATUS_NOT_CHARGING: return I18n.t("En pause", "Paused");
+            default: return I18n.t("Inconnu", "Unknown");
         }
     }
 
     private static String translateStatus(String s) {
-        if ("Charging".equalsIgnoreCase(s)) return "En charge";
-        if ("Discharging".equalsIgnoreCase(s)) return "Sur batterie";
-        if ("Full".equalsIgnoreCase(s)) return "Chargée";
-        if ("Not charging".equalsIgnoreCase(s)) return "En pause";
+        if ("Charging".equalsIgnoreCase(s)) return I18n.t("En charge", "Charging");
+        if ("Discharging".equalsIgnoreCase(s)) return I18n.t("Sur batterie", "On battery");
+        if ("Full".equalsIgnoreCase(s)) return I18n.t("Chargée", "Full");
+        if ("Not charging".equalsIgnoreCase(s)) return I18n.t("En pause", "Paused");
         return s;
     }
 
     private static String mapHealth(int h) {
         switch (h) {
-            case BatteryManager.BATTERY_HEALTH_GOOD: return "Bonne";
-            case BatteryManager.BATTERY_HEALTH_OVERHEAT: return "Surchauffe";
-            case BatteryManager.BATTERY_HEALTH_COLD: return "Froid";
-            case BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE: return "Surtension";
-            case BatteryManager.BATTERY_HEALTH_DEAD: return "Usée";
-            default: return "Normale";
+            case BatteryManager.BATTERY_HEALTH_GOOD: return I18n.t("Bonne", "Good");
+            case BatteryManager.BATTERY_HEALTH_OVERHEAT: return I18n.t("Surchauffe", "Overheat");
+            case BatteryManager.BATTERY_HEALTH_COLD: return I18n.t("Froid", "Cold");
+            case BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE: return I18n.t("Surtension", "Overvoltage");
+            case BatteryManager.BATTERY_HEALTH_DEAD: return I18n.t("Usée", "Dead");
+            default: return I18n.t("Normale", "Normal");
         }
     }
 

@@ -144,6 +144,61 @@ ui_tint_box:
 .size ui_tint_box, .-ui_tint_box
 
 // ============================================================================
+// Helper: tr_str / ui_text_tr / ui_pill_tr / fmt_str_tr (Zero-overhead FR/EN)
+// Paired .rodata strings: .asciz "FR", "EN". Bit 10 (1024) of g_prefs_flags = EN.
+// ============================================================================
+.global tr_str, ui_text_tr, ui_pill_tr, fmt_str_tr
+.hidden tr_str, ui_text_tr, ui_pill_tr, fmt_str_tr
+.type tr_str, %function
+tr_str:
+    adrp    x16, g_prefs_flags
+    ldr     w16, [x16, :lo12:g_prefs_flags]
+    tst     w16, #1024
+    beq     .Ltr_ret
+.Ltr_sc:
+    ldrb    w17, [x0], #1
+    cbnz    w17, .Ltr_sc
+.Ltr_ret:
+    ret
+.size tr_str, .-tr_str
+
+.type ui_text_tr, %function
+ui_text_tr:
+    adrp    x16, g_prefs_flags
+    ldr     w16, [x16, :lo12:g_prefs_flags]
+    tst     w16, #1024
+    beq     ui_text
+.Lutt_sc:
+    ldrb    w17, [x2], #1
+    cbnz    w17, .Lutt_sc
+    b       ui_text
+.size ui_text_tr, .-ui_text_tr
+
+.type ui_pill_tr, %function
+ui_pill_tr:
+    adrp    x16, g_prefs_flags
+    ldr     w16, [x16, :lo12:g_prefs_flags]
+    tst     w16, #1024
+    beq     ui_pill
+.Lupt_sc:
+    ldrb    w17, [x4], #1
+    cbnz    w17, .Lupt_sc
+    b       ui_pill
+.size ui_pill_tr, .-ui_pill_tr
+
+.type fmt_str_tr, %function
+fmt_str_tr:
+    adrp    x16, g_prefs_flags
+    ldr     w16, [x16, :lo12:g_prefs_flags]
+    tst     w16, #1024
+    beq     fmt_str
+.Lfst_sc:
+    ldrb    w17, [x1], #1
+    cbnz    w17, .Lfst_sc
+    b       fmt_str
+.size fmt_str_tr, .-fmt_str_tr
+
+// ============================================================================
 // Helper: get_str(w0=idx 0..15) -> x0 = const char* in g_str
 // ============================================================================
 .global get_str
@@ -1594,7 +1649,7 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     mov     w3, w25
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #46
     add     w1, w22, #146
     mov     w2, #490
@@ -1628,7 +1683,7 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     mov     w3, w25
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #544
     add     w1, w22, #146
     mov     w2, #492
@@ -1751,7 +1806,7 @@ render_tab0:
     ldr     w3, =C_CYAN
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // Toggle DÉTAIL / DÉTAIL ON pill
     mov     w0, #810
@@ -1766,7 +1821,7 @@ render_tab0:
     ldr     w9, =C_EMR
     csel    w5, w9, w5, ne
     mov     w6, #4
-    bl      ui_pill
+    bl      ui_pill_tr
 
     tst     w24, #2
     bne     .Lt0_detailed
@@ -1792,7 +1847,7 @@ render_tab0:
     ldr     w3, =C_COR
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     ldr     x1, [x22, #80]              // iBatUa
@@ -1822,7 +1877,7 @@ render_tab0:
     ldr     w3, =C_COR
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
     mov     x0, sp
     ldr     x1, [x22, #176]             // socPercent
     mov     w2, #0
@@ -1874,7 +1929,7 @@ render_tab0:
     ldr     w3, =C_AMB
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
     mov     x0, sp
     ldr     x1, [x22, #128]
     mov     w2, #0
@@ -1892,7 +1947,7 @@ render_tab0:
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     add     w26, w20, #480
     b       .Lt0_throttle_chk
@@ -2063,7 +2118,7 @@ render_tab0:
     mov     w3, w27
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     tst     x23, #16
@@ -2102,7 +2157,7 @@ render_tab0:
     b       .Lt0_vin_dr
 .Lt0_vin_off:
     adr     x1, .Ls_debr
-    bl      fmt_str
+    bl      fmt_str_tr
 .Lt0_vin_dr:
     mov     w0, #213
     add     w1, w20, #312
@@ -2132,7 +2187,7 @@ render_tab0:
     mov     w3, w26
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     ldr     x1, [x22, #96]
@@ -2185,7 +2240,7 @@ render_tab0:
     ldr     w3, =C_AMB
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     tst     x23, #32
@@ -2213,7 +2268,7 @@ render_tab0:
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     add     w26, w20, #480              // banner anchor
     b       .Lt0_throttle_chk
@@ -2353,7 +2408,7 @@ render_tab0:
     csel    w3, w3, w10, ne
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     w0, #7
     bl      get_str
@@ -2392,7 +2447,7 @@ render_tab0:
     b       .Lt0_du_uv_dr
 .Lt0_du_uoff_t:
     adr     x1, .Ls_en_veille
-    bl      fmt_str
+    bl      fmt_str_tr
 .Lt0_du_uv_dr:
     mov     w0, #296
     add     w1, w20, #190
@@ -2437,7 +2492,7 @@ render_tab0:
     csel    w3, w3, w10, ne
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     w0, #12
     bl      get_str
@@ -2476,7 +2531,7 @@ render_tab0:
     b       .Lt0_du_qv_dr
 .Lt0_du_qoff_t:
     adr     x1, .Ls_en_veille
-    bl      fmt_str
+    bl      fmt_str_tr
 .Lt0_du_qv_dr:
     mov     w0, #784
     add     w1, w20, #190
@@ -2506,7 +2561,7 @@ render_tab0:
     tst     x23, #2
     bne     .Lt0_d_qi
     adr     x1, .Ls_port_usbc
-    bl      fmt_str
+    bl      fmt_str_tr
     mov     w0, #7
     bl      get_str
     mov     x1, x0
@@ -2515,7 +2570,7 @@ render_tab0:
     b       .Lt0_d_src1
 .Lt0_d_qi:
     adr     x1, .Ls_bob_qi
-    bl      fmt_str
+    bl      fmt_str_tr
     mov     w0, #12
     bl      get_str
     mov     x1, x0
@@ -2571,7 +2626,7 @@ render_tab0:
     b       .Lt0_d_src2_dr
 .Lt0_d_src2_unpl:
     adr     x1, .Ls_debr
-    bl      fmt_str
+    bl      fmt_str_tr
 .Lt0_d_src2_dr:
     mov     w0, #540
     add     w1, w20, #156
@@ -2734,7 +2789,7 @@ render_tab0:
     ldr     w9, [sp, #244]
     cbnz    w9, .Lt0_sbk_on
     adr     x1, .Ls_en_veille
-    bl      fmt_str
+    bl      fmt_str_tr
     b       .Lt0_sbk_dr
 .Lt0_sbk_on:
     ldr     x9, [x22, #160]
@@ -2768,7 +2823,7 @@ render_tab0:
     b       .Lt0_sbk_dr
 .Lt0_sbk_act:
     adr     x1, .Ls_actif_caps
-    bl      fmt_str
+    bl      fmt_str_tr
 .Lt0_sbk_dr:
     mov     w0, #540
     add     w1, w20, #414
@@ -2818,7 +2873,7 @@ render_tab0:
 .Lt0_sbk_nt_byp:
     adr     x1, .Ls_bypass_vsys
 .Lt0_sbk_subgo:
-    bl      fmt_str
+    bl      fmt_str_tr
     mov     w0, #540
     add     w1, w20, #462
     mov     x2, sp
@@ -2969,7 +3024,7 @@ render_tab0:
     mov     w3, w27
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     add     w9, w20, #636
     str     w9, [sp, #228]              // botY = y + 636
@@ -3221,7 +3276,7 @@ render_tab0:
     ldr     w28, [sp, #244]
     cbnz    w28, .Lt0_dc_bkv_on
     adr     x1, .Ls_en_veille
-    bl      fmt_str
+    bl      fmt_str_tr
     b       .Lt0_bk_m_dr
 .Lt0_dc_bkv_on:
     // In Direct PPS mode (2:1 Charge Pump active), PMIC Buck ONLY supplies V_SYS -> show Buck-only η & loss!
@@ -3282,7 +3337,7 @@ render_tab0:
     b       .Lt0_bk_m_dr
 .Lt0_bk_act:
     adr     x1, .Ls_actif_caps
-    bl      fmt_str
+    bl      fmt_str_tr
 .Lt0_bk_m_dr:
     mov     w0, #296
     add     w1, w20, #414
@@ -3325,7 +3380,7 @@ render_tab0:
 .Lt0_dc_bs_bp:
     adr     x1, .Ls_bypass_w
 .Lt0_dc_bs_dr:
-    bl      fmt_str
+    bl      fmt_str_tr
     mov     w0, #296
     add     w1, w20, #462
     mov     x2, sp
@@ -3358,7 +3413,7 @@ render_tab0:
     fmov    w3, s20
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     // Model string: str[9] (pump) if HAS_PUMP else str[20] (fastIc)
     tst     x23, #0x40000
@@ -3407,15 +3462,21 @@ render_tab0:
     ldr     w3, =C_TXT
     b       .Lt0_dc_rv_dr
 .Lt0_dc_rv_p21:
-    adr     x2, .Ls_actif_21
+    adr     x0, .Ls_actif_21
+    bl      tr_str
+    mov     x2, x0
     ldr     w3, =C_VIO
     b       .Lt0_dc_rv_dr
 .Lt0_dc_rv_hv:
-    adr     x2, .Ls_actif_hv
+    adr     x0, .Ls_actif_hv
+    bl      tr_str
+    mov     x2, x0
     ldr     w3, =C_VIO
     b       .Lt0_dc_rv_dr
 .Lt0_dc_rv_off:
-    adr     x2, .Ls_en_veille
+    adr     x0, .Ls_en_veille
+    bl      tr_str
+    mov     x2, x0
     ldr     w3, =C_SUB
 .Lt0_dc_rv_dr:
     mov     w0, #784
@@ -3439,11 +3500,11 @@ render_tab0:
     adr     x1, .Ls_degc_dot
     bl      fmt_str
     adr     x1, .Ls_cond_short
-    bl      fmt_str
+    bl      fmt_str_tr
     b       .Lt0_pmp_sub_dr
 .Lt0_pmp_notmp:
     adr     x1, .Ls_cond_21
-    bl      fmt_str
+    bl      fmt_str_tr
     b       .Lt0_pmp_sub_dr
 .Lt0_dc_rf_sub:
     ldr     x9, [x22, #352]             // tempPmicC
@@ -3458,7 +3519,7 @@ render_tab0:
     bl      fmt_str
 .Lt0_dc_rf_nt:
     adr     x1, .Ls_neg_hv
-    bl      fmt_str
+    bl      fmt_str_tr
 .Lt0_pmp_sub_dr:
     mov     w0, #784
     add     w1, w20, #462
@@ -3654,7 +3715,7 @@ render_tab0:
     mov     w3, w27
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     add     w9, w20, #612
     str     w9, [sp, #228]              // botY = y + 612
@@ -3687,7 +3748,7 @@ render_tab0:
     ldr     w3, =C_AMB
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     // Line 2: Real PMIC chip name + PMIC temp ("SC2730 PMIC • 31.1°C") — NOT SoC!
     mov     w0, #17
@@ -3696,7 +3757,7 @@ render_tab0:
     cbnz    w10, .Lt0_vs_sub_pm
     adr     x1, .Ls_dist_vsys
     mov     x0, sp
-    bl      fmt_str
+    bl      fmt_str_tr
     b       .Lt0_vs_sub_tmp
 .Lt0_vs_sub_pm:
     mov     x1, x0
@@ -3813,7 +3874,7 @@ render_tab0:
     mov     w3, w27
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     w0, #10
     bl      get_str
@@ -3843,7 +3904,7 @@ render_tab0:
     ldr     w10, [sp, #240]
     cbnz    w10, .Lt0_fg_pw
     adr     x1, .Ls_isolee_pfx
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x1, [x22, #176]
     mov     w2, #0
     bl      fmt_int
@@ -3956,7 +4017,7 @@ render_tab0:
     ldr     w3, =C_AMB
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #18
     bl      get_str
     mov     x2, x0
@@ -4008,7 +4069,7 @@ render_tab0:
     fmov    w3, s20
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #19
     bl      get_str
     mov     x2, x0
@@ -4031,7 +4092,7 @@ render_tab0:
     adr     x1, .Ls_mw_lum_t
     adr     x10, .Ls_mw_lum
     csel    x1, x10, x1, ne
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x1, [x22, #328]
     mov     w2, #0
     bl      fmt_int
@@ -4042,7 +4103,7 @@ render_tab0:
     b       .Lt0_cb_disp_dr
 .Lt0_cb_disp_slp:
     adr     x1, .Ls_en_veille
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     w3, =C_SUB
 .Lt0_cb_disp_dr:
     mov     w0, #784
@@ -4082,7 +4143,7 @@ render_tab0:
     ldr     w3, =C_AMB
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #18
     bl      get_str
     mov     x2, x0
@@ -4142,7 +4203,7 @@ render_tab0:
     ldr     w3, =C_CYAN
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #19
     bl      get_str
     mov     x2, x0
@@ -4162,7 +4223,7 @@ render_tab0:
     adr     x1, .Ls_mw_lum_t
     adr     x10, .Ls_mw_lum
     csel    x1, x10, x1, ne
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x1, [x22, #328]
     mov     w2, #0
     bl      fmt_int
@@ -4227,7 +4288,7 @@ render_tab0:
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     add     w26, w28, #246              // banner anchor
     b       .Lt0_throttle_chk
@@ -4251,7 +4312,7 @@ render_tab0:
     ldr     w3, =C_COR
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     w0, #10
     bl      get_str
@@ -4357,7 +4418,7 @@ render_tab0:
     ldr     w3, =C_COR
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     // Row 2 (Bottom centered): PMIC PRINCIPAL (V_SYS) (x=176, y+378, w=728, h=168, Amber)
     mov     w0, #176
@@ -4382,7 +4443,7 @@ render_tab0:
     ldr     w3, =C_AMB
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     w0, #17
     bl      get_str
@@ -4390,7 +4451,7 @@ render_tab0:
     cbnz    w10, .Lt0_du_sub_pm
     adr     x1, .Ls_dist_vsys
     mov     x0, sp
-    bl      fmt_str
+    bl      fmt_str_tr
     b       .Lt0_du_sub_tmp
 .Lt0_du_sub_pm:
     mov     x1, x0
@@ -4523,7 +4584,7 @@ render_tab0:
     ldr     w3, =C_AMB
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #18
     bl      get_str
     mov     x2, x0
@@ -4574,7 +4635,7 @@ render_tab0:
     fmov    w3, s20
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #19
     bl      get_str
     mov     x2, x0
@@ -4594,7 +4655,7 @@ render_tab0:
     adr     x1, .Ls_mw_lum_t
     adr     x10, .Ls_mw_lum
     csel    x1, x10, x1, ne
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x1, [x22, #328]
     mov     w2, #0
     bl      fmt_int
@@ -4637,7 +4698,7 @@ render_tab0:
     ldr     w3, =C_AMB
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #18
     bl      get_str
     mov     x2, x0
@@ -4697,7 +4758,7 @@ render_tab0:
     ldr     w3, =C_CYAN
     mov     w4, #5
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
     mov     w0, #19
     bl      get_str
     mov     x2, x0
@@ -4717,7 +4778,7 @@ render_tab0:
     adr     x1, .Ls_mw_lum_t
     adr     x10, .Ls_mw_lum
     csel    x1, x10, x1, ne
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x1, [x22, #328]
     mov     w2, #0
     bl      fmt_int
@@ -4753,7 +4814,7 @@ render_tab0:
     ldr     w3, =C_SUB
     mov     w4, #4
     mov     w5, #1
-    bl      ui_text
+    bl      ui_text_tr
 
     add     w26, w28, #38
 
@@ -4781,7 +4842,7 @@ render_tab0:
     // "CHARGE BRIDÉE PAR LE CHARGEUR (-41%)"
     mov     x0, sp
     adr     x1, .Ls_thr_hdr
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x1, [x22, #192]             // throttlePercent
     mov     w2, #0
     bl      fmt_int
@@ -4835,7 +4896,7 @@ render_tab0:
     ldr     w3, =C_CYAN
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // Left Row 1: Tension
     mov     w0, #70
@@ -4844,7 +4905,7 @@ render_tab0:
     ldr     w3, =C_SUB
     mov     w4, #3
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     ldr     x1, [x22, #8]               // vInUv
@@ -4891,7 +4952,7 @@ render_tab0:
     adr     x1, .Ls_v_est
     adr     x9, .Ls_v_reel
     csel    x1, x9, x1, ne
-    bl      fmt_str
+    bl      fmt_str_tr
     b       .Lt0_l1_s_dr
 .Lt0_l1_fb:
     mov     x0, sp
@@ -4901,11 +4962,11 @@ render_tab0:
     adr     x1, .Ls_v_nom_est
     adr     x9, .Ls_v_live_only
     csel    x1, x9, x1, ne
-    bl      fmt_str
+    bl      fmt_str_tr
     b       .Lt0_l1_s_dr
 .Lt0_l1_fb_u:
     adr     x1, .Ls_debr
-    bl      fmt_str
+    bl      fmt_str_tr
 .Lt0_l1_s_dr:
     mov     w0, #70
     add     w1, w20, #204
@@ -4922,7 +4983,7 @@ render_tab0:
     ldr     w3, =C_SUB
     mov     w4, #3
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     tst     x23, #1                     // plugged?
@@ -4987,12 +5048,12 @@ render_tab0:
     adr     x1, .Ls_i_mes_vbus
     adr     x9, .Ls_i_est_eta
     csel    x1, x9, x1, ne
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     w3, =C_DIM
     b       .Lt0_l2_s_dr
 .Lt0_l2_unpl:
     adr     x1, .Ls_aucune_src
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     w3, =C_DIM
 .Lt0_l2_s_dr:
     mov     w0, #70
@@ -5009,7 +5070,7 @@ render_tab0:
     ldr     w3, =C_SUB
     mov     w4, #3
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     tst     x23, #1
@@ -5045,7 +5106,7 @@ render_tab0:
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // Left Row 4: Résistance int.
     mov     w0, #70
@@ -5054,7 +5115,7 @@ render_tab0:
     ldr     w3, =C_SUB
     mov     w4, #3
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     ldr     x1, [x22, #56]
@@ -5083,7 +5144,7 @@ render_tab0:
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // ---- Right Header: SORTIE (BATTERIE) ----
     mov     w0, #588
@@ -5092,7 +5153,7 @@ render_tab0:
     ldr     w3, =C_EMR
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // Right Row 1: Tension
     mov     w0, #588
@@ -5101,7 +5162,7 @@ render_tab0:
     ldr     w3, =C_SUB
     mov     w4, #3
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     ldr     x1, [x22, #72]
@@ -5171,7 +5232,7 @@ render_tab0:
     ldr     w3, =C_SUB
     mov     w4, #3
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     ldr     x9, [x22, #80]              // iBatUa
     cmp     x9, #0
@@ -5193,7 +5254,7 @@ render_tab0:
     // "Moy +805 mA"
     mov     x0, sp
     adr     x1, .Ls_moy_sp
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x1, [x22, #88]              // iBatAvgUa
     mov     w2, #1
     bl      fmt_curr
@@ -5212,7 +5273,7 @@ render_tab0:
     ldr     w3, =C_SUB
     mov     w4, #3
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     ldr     x1, [x22, #96]
@@ -5289,7 +5350,7 @@ render_tab0:
     ldr     w3, =C_SUB
     mov     w4, #3
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     ldr     x1, [x22, #112]
@@ -5318,7 +5379,7 @@ render_tab0:
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     add     w20, w20, #712
 
@@ -5338,7 +5399,7 @@ render_tab0:
     ldr     w3, =C_AMB
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // Left inner box: PUISSANCE UTILISÉE (TEL)
     mov     w0, #72
@@ -5355,7 +5416,7 @@ render_tab0:
     ldr     w3, =C_AMB
     mov     w4, #5
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     tst     x23, #32
@@ -5383,7 +5444,7 @@ render_tab0:
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // Right inner box: SORTIE BATTERIE
     mov     w0, #552
@@ -5400,7 +5461,7 @@ render_tab0:
     ldr     w3, =C_COR
     mov     w4, #5
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     x0, sp
     ldr     x1, [x22, #136]             // pBatOutMw
@@ -5428,7 +5489,7 @@ render_tab0:
     ldr     w3, =C_DIM
     mov     w4, #4
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // 3 Efficiency Columns (y+270)
     mov     w0, #72
@@ -5437,7 +5498,7 @@ render_tab0:
     ldr     w3, =C_DIM
     mov     w4, #5
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     x0, sp
     ldr     x9, [x22, #160]
     cmp     x9, #0
@@ -5473,7 +5534,7 @@ render_tab0:
     ldr     w3, =C_DIM
     mov     w4, #5
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     x0, sp
     ldr     x9, [x22, #168]
     cmp     x9, #0
@@ -5509,7 +5570,7 @@ render_tab0:
     ldr     w3, =C_DIM
     mov     w4, #5
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
     mov     x0, sp
     ldr     x9, [x22, #152]
     cmp     x9, #0
@@ -5626,7 +5687,7 @@ render_tab0:
     mov     w2, #0
     bl      fmt_watts
     adr     x1, .Ls_pert_dot
-    bl      fmt_str
+    bl      fmt_str_tr
     tst     x23, #512
     beq     .Lt0_bl_lnt
     mov     w9, #'~'
@@ -5640,7 +5701,7 @@ render_tab0:
     b       .Lt0_bl_dr
 .Lt0_bl_unpl:
     adr     x1, .Ls_bat_to_sys
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x1, [x22, #128]
     mov     w2, #0
     bl      fmt_watts
@@ -5671,7 +5732,7 @@ render_tab0:
     ldr     w3, =C_CYAN
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     // Legend row WITH LIVE INSTANTANEOUS VALUES ("In 3.70 W   Bat +2.33 W   Sys 1.04 W")
     mov     w0, #160
@@ -6052,7 +6113,7 @@ render_tab0:
     ldr     w3, =C_VIO
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     mov     w0, #1                      // activeProtocol
     bl      get_str
@@ -6072,7 +6133,7 @@ render_tab0:
     cmp     x9, x11
     blt     .Lt0_c5_sub_pdo
     adr     x1, .Ls_prof_neg
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x1, [x22, #32]
     ldr     x9, =100000
     sdiv    x1, x1, x9
@@ -6227,7 +6288,7 @@ render_tab0:
     ldr     w3, =C_EMR
     mov     w4, #2
     mov     w5, #0
-    bl      ui_text
+    bl      ui_text_tr
 
     add     w28, w20, #90               // curY for chip sub-cards
     mov     w9, #0                      // idx
@@ -6483,7 +6544,7 @@ render_tab0:
     cmp     x9, #100
     blt     .Lt0_bs_cyc
     adr     x1, .Ls_cap_sp
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x1, [x22, #224]
     mov     w2, #0
     bl      fmt_int
@@ -6496,7 +6557,7 @@ render_tab0:
     mov     w2, #0
     bl      fmt_int
     adr     x1, .Ls_mah_sante
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x9, [x22, #224]
     mov     x11, #100
     mul     x9, x9, x11
@@ -6518,7 +6579,7 @@ render_tab0:
     bl      fmt_str
 .Lt0_bs_cgo:
     adr     x1, .Ls_cycles_sp
-    bl      fmt_str
+    bl      fmt_str_tr
     ldr     x9, [x22, #240]             // cycleCount
     cmp     x9, #0
     blt     .Lt0_bs_cnd
@@ -6528,7 +6589,7 @@ render_tab0:
     b       .Lt0_bs_dr
 .Lt0_bs_cnd:
     adr     x1, .Ls_nd
-    bl      fmt_str
+    bl      fmt_str_tr
 .Lt0_bs_dr:
     mov     w0, #72
     add     w1, w28, #58
@@ -6804,44 +6865,44 @@ draw_soc_stage:
 .Ls_sub_def:    .asciz "ARM64-ASM • Power Telemetry"
 .Ls_notif:      .asciz "NOTIF"
 .Ls_adb:        .asciz "ADB"
-.Ls_tab0:       .asciz "Charge & Flux"
-.Ls_tab1:       .asciz "Conso & Historique"
-.Ls_flux_compact:.asciz "FLUX D'ÉNERGIE & RENDEMENT EN DIRECT"
-.Ls_flux_detail:.asciz "FLUX D'ÉNERGIE & ROUTAGE"
-.Ls_det_off:    .asciz "DÉTAIL"
-.Ls_det_on:     .asciz "DÉTAIL ON"
+.Ls_tab0:       .asciz "Charge & Flux", "Charge & Flow"
+.Ls_tab1:       .asciz "Conso & Historique", "Usage & History"
+.Ls_flux_compact:.asciz "FLUX D'ÉNERGIE & RENDEMENT EN DIRECT", "LIVE POWER FLOW & EFFICIENCY"
+.Ls_flux_detail:.asciz "FLUX D'ÉNERGIE & ROUTAGE", "POWER FLOW & ROUTING"
+.Ls_det_off:    .asciz "DÉTAIL", "DETAIL"
+.Ls_det_on:     .asciz "DÉTAIL ON", "DETAIL ON"
 .Ls_pmic_eta:   .asciz "PMIC η"
 .Ls_dash:       .asciz "--"
 .Ls_dash_v:     .asciz "-- V"
 .Ls_dash_mo:    .asciz "-- mΩ"
-.Ls_entree:     .asciz "ENTRÉE"
-.Ls_qi_in:      .asciz "SANS-FIL"
-.Ls_conso_act:  .asciz "conso active"
+.Ls_entree:     .asciz "ENTRÉE", "INPUT"
+.Ls_qi_in:      .asciz "SANS-FIL", "WIRELESS"
+.Ls_conso_act:  .asciz "conso active", "active draw"
 .Ls_dot_neg:    .asciz " • -"
 .Ls_dot_tneg:   .asciz " • ~-"
-.Ls_actif_caps: .asciz "ACTIF"
-.Ls_buck_w:     .asciz "Buck"
-.Ls_bypass_w:   .asciz "Bypass"
-.Ls_veille_w:   .asciz "Veille"
-.Ls_veille_dc:  .asciz "Convertisseur en veille"
-.Ls_rail_vsys_s:.asciz "Rail V_SYS"
-.Ls_cond_short: .asciz "Condens. 2:1"
+.Ls_actif_caps: .asciz "ACTIF", "ACTIVE"
+.Ls_buck_w:     .asciz "Buck", "Buck"
+.Ls_bypass_w:   .asciz "Bypass", "Bypass"
+.Ls_veille_w:   .asciz "Veille", "Standby"
+.Ls_veille_dc:  .asciz "Convertisseur en veille", "Converter in standby"
+.Ls_rail_vsys_s:.asciz "Rail V_SYS", "V_SYS Rail"
+.Ls_cond_short: .asciz "Condens. 2:1", "Switched Cap 2:1"
 .Ls_bat_sp:     .asciz "Bat "
 .Ls_sys_dot:    .asciz " • Sys "
-.Ls_pert_dot:   .asciz " • Pertes "
-.Ls_bat_to_sys: .asciz "Batterie → Système "
+.Ls_pert_dot:   .asciz " • Pertes ", " • Loss "
+.Ls_bat_to_sys: .asciz "Batterie → Système ", "Battery → System "
 .Ls_in_sp:      .asciz "In "
 .Ls_sys_sp:     .asciz "Sys "
-.Ls_debr:       .asciz "Débranché"
-.Ls_batterie:   .asciz "BATTERIE"
-.Ls_systeme:    .asciz "SYSTÈME"
-.Ls_estime:     .asciz "estimé"
-.Ls_mesure:     .asciz "mesuré"
+.Ls_debr:       .asciz "Débranché", "Unplugged"
+.Ls_batterie:   .asciz "BATTERIE", "BATTERY"
+.Ls_systeme:    .asciz "SYSTÈME", "SYSTEM"
+.Ls_estime:     .asciz "estimé", "estimated"
+.Ls_mesure:     .asciz "mesuré", "measured"
 .Ls_pct_dot:    .asciz "% • "
-.Ls_port_usbc:  .asciz "PORT USB-C • "
-.Ls_port_usbc_s:.asciz "PORT USB-C"
-.Ls_bob_qi:     .asciz "BOBINE QI SANS-FIL • "
-.Ls_bob_qi_s:   .asciz "BOBINE QI SANS-FIL"
+.Ls_port_usbc:  .asciz "PORT USB-C • ", "USB-C PORT • "
+.Ls_port_usbc_s:.asciz "PORT USB-C", "USB-C PORT"
+.Ls_bob_qi:     .asciz "BOBINE QI SANS-FIL • ", "WIRELESS QI COIL • "
+.Ls_bob_qi_s:   .asciz "BOBINE QI SANS-FIL", "WIRELESS QI COIL"
 .Ls_v_dot:      .asciz "V • "
 .Ls_dot_sp:     .asciz " • "
 .Ls_ri_dot:     .asciz " • Ri "
@@ -6851,23 +6912,23 @@ draw_soc_stage:
 .Ls_eta_sp:     .asciz "η "
 .Ls_degc:       .asciz "°C"
 .Ls_degc_dot:   .asciz "°C • "
-.Ls_reg_buck:   .asciz "Régulation Buck"
-.Ls_bypass_vsys:.asciz "Mode Bypass V_SYS"
-.Ls_pompe_21:   .asciz "POMPE CHARGE 2:1"
-.Ls_fast_ic_hdr:.asciz "CHARGE RAPIDE (HV)"
-.Ls_en_veille:  .asciz "EN VEILLE"
-.Ls_actif_21:   .asciz "ACTIF (2:1)"
-.Ls_actif_hv:   .asciz "ACTIF (HV)"
-.Ls_cond_21:    .asciz "Condensateurs 2:1"
-.Ls_neg_hv:     .asciz "Négociation HV (AFC)"
-.Ls_buck_cpu_hdr:.asciz "BUCK CPU (DVFS)"
-.Ls_boost_disp_hdr:.asciz "BOOST ÉCRAN / LED"
-.Ls_pmic_vsys_hdr:.asciz "PMIC PRINCIPAL (V_SYS)"
-.Ls_dist_vsys:  .asciz "Distribution V_SYS"
+.Ls_reg_buck:   .asciz "Régulation Buck", "Buck Regulation"
+.Ls_bypass_vsys:.asciz "Mode Bypass V_SYS", "V_SYS Bypass Mode"
+.Ls_pompe_21:   .asciz "POMPE CHARGE 2:1", "2:1 CHARGE PUMP"
+.Ls_fast_ic_hdr:.asciz "CHARGE RAPIDE (HV)", "FAST CHARGE (HV)"
+.Ls_en_veille:  .asciz "EN VEILLE", "STANDBY"
+.Ls_actif_21:   .asciz "ACTIF (2:1)", "ACTIVE (2:1)"
+.Ls_actif_hv:   .asciz "ACTIF (HV)", "ACTIVE (HV)"
+.Ls_cond_21:    .asciz "Condensateurs 2:1", "2:1 Switched Cap"
+.Ls_neg_hv:     .asciz "Négociation HV (AFC)", "HV Negotiation (AFC)"
+.Ls_buck_cpu_hdr:.asciz "BUCK CPU (DVFS)", "CPU BUCK (DVFS)"
+.Ls_boost_disp_hdr:.asciz "BOOST ÉCRAN / LED", "DISPLAY / LED BOOST"
+.Ls_pmic_vsys_hdr:.asciz "PMIC PRINCIPAL (V_SYS)", "MAIN PMIC (V_SYS)"
+.Ls_dist_vsys:  .asciz "Distribution V_SYS", "V_SYS Distribution"
 .Ls_mw_eta_t:   .asciz " mW • η ~"
 .Ls_sp_mw_dot:  .asciz " mW • "
-.Ls_mw_lum:     .asciz " mW • Lum. "
-.Ls_mw_lum_t:   .asciz " mW • ~Lum. "
+.Ls_mw_lum:     .asciz " mW • Lum. ", " mW • Bri. "
+.Ls_mw_lum_t:   .asciz " mW • ~Lum. ", " mW • ~Bri. "
 .Ls_soc_hdr_pfx:.asciz "SoC CPU / GPU • "
 .Ls_cpu_sp:     .asciz "CPU "
 .Ls_cpu_tsp:    .asciz "CPU ~"
@@ -6877,78 +6938,78 @@ draw_soc_stage:
 .Ls_pipe_gpu:   .asciz "  |  GPU "
 .Ls_dot_cpu:    .asciz " • CPU "
 .Ls_dot_gpu:    .asciz " • GPU "
-.Ls_fet_ferme:  .asciz "BATT-FET • FERMÉ"
-.Ls_fet_iso:    .asciz "BATT-FET • ISOLÉ"
-.Ls_rail_vsys:  .asciz "RAIL SYSTÈME (V_SYS)"
-.Ls_rail_vsys_dot:.asciz "RAIL V_SYS • "
-.Ls_vsys_pfx:   .asciz "Rail V_SYS "
-.Ls_fg_bat:     .asciz "FUEL GAUGE • BATTERIE"
-.Ls_isolee_pfx: .asciz "ISOLÉE ("
-.Ls_rt_buck:    .asciz "Routage : USB → Buck → V_SYS + BATT-FET → Bat"
-.Ls_rt_qi_buck: .asciz "Routage : Bobine Qi → Buck → V_SYS + BATT-FET → Bat"
-.Ls_rt_bypass:  .asciz "Routage : USB → Buck → V_SYS  |  BATT-FET ouvert (bat. isolée)"
-.Ls_rt_qi_byp:  .asciz "Routage : Bobine Qi → Buck → V_SYS  |  BATT-FET ouvert"
-.Ls_rt_deficit: .asciz "Routage : USB → Buck + Appoint Batterie → Rail V_SYS"
-.Ls_rt_pps:     .asciz "Routage : USB → Pompe 2:1 (Direct PPS) → Bat + Buck → V_SYS"
-.Ls_rt_bat:     .asciz "Routage : Batterie → BATT-FET → Rail V_SYS (sur batterie)"
-.Ls_thr_hdr:    .asciz "CHARGE BRIDÉE PAR LE CHARGEUR (-"
+.Ls_fet_ferme:  .asciz "BATT-FET • FERMÉ", "BATT-FET • CLOSED"
+.Ls_fet_iso:    .asciz "BATT-FET • ISOLÉ", "BATT-FET • ISOLATED"
+.Ls_rail_vsys:  .asciz "RAIL SYSTÈME (V_SYS)", "SYSTEM RAIL (V_SYS)"
+.Ls_rail_vsys_dot:.asciz "RAIL V_SYS • ", "V_SYS RAIL • "
+.Ls_vsys_pfx:   .asciz "Rail V_SYS ", "V_SYS Rail "
+.Ls_fg_bat:     .asciz "FUEL GAUGE • BATTERIE", "FUEL GAUGE • BATTERY"
+.Ls_isolee_pfx: .asciz "ISOLÉE (", "ISOLATED ("
+.Ls_rt_buck:    .asciz "Routage : USB → Buck → V_SYS + BATT-FET → Bat", "Routing: USB → Buck → V_SYS + BATT-FET → Bat"
+.Ls_rt_qi_buck: .asciz "Routage : Bobine Qi → Buck → V_SYS + BATT-FET → Bat", "Routing: Qi Coil → Buck → V_SYS + BATT-FET → Bat"
+.Ls_rt_bypass:  .asciz "Routage : USB → Buck → V_SYS  |  BATT-FET ouvert (bat. isolée)", "Routing: USB → Buck → V_SYS  |  BATT-FET open (bat. isolated)"
+.Ls_rt_qi_byp:  .asciz "Routage : Bobine Qi → Buck → V_SYS  |  BATT-FET ouvert", "Routing: Qi Coil → Buck → V_SYS  |  BATT-FET open"
+.Ls_rt_deficit: .asciz "Routage : USB → Buck + Appoint Batterie → Rail V_SYS", "Routing: USB → Buck + Battery Assist → V_SYS Rail"
+.Ls_rt_pps:     .asciz "Routage : USB → Pompe 2:1 (Direct PPS) → Bat + Buck → V_SYS", "Routing: USB → 2:1 Pump (Direct PPS) → Bat + Buck → V_SYS"
+.Ls_rt_bat:     .asciz "Routage : Batterie → BATT-FET → Rail V_SYS (sur batterie)", "Routing: Battery → BATT-FET → V_SYS Rail (on battery)"
+.Ls_thr_hdr:    .asciz "CHARGE BRIDÉE PAR LE CHARGEUR (-", "CHARGING THROTTLED BY CHARGER (-"
 .Ls_pct_cp:     .asciz "%)"
-.Ls_ent_hdr:    .asciz "ENTRÉE (BORNE)"
-.Ls_sor_hdr:    .asciz "SORTIE (BATTERIE)"
-.Ls_tension:    .asciz "Tension"
-.Ls_courant:    .asciz "Courant"
-.Ls_puissance:  .asciz "Puissance"
-.Ls_rint:       .asciz "Résistance int."
+.Ls_ent_hdr:    .asciz "ENTRÉE (BORNE)", "INPUT (CHARGER)"
+.Ls_sor_hdr:    .asciz "SORTIE (BATTERIE)", "OUTPUT (BATTERY)"
+.Ls_tension:    .asciz "Tension", "Voltage"
+.Ls_courant:    .asciz "Courant", "Current"
+.Ls_puissance:  .asciz "Puissance", "Power"
+.Ls_rint:       .asciz "Résistance int.", "Internal res."
 .Ls_sp_v:       .asciz " V"
 .Ls_sp_w:       .asciz " W"
 .Ls_sp_ma:      .asciz " mA"
 .Ls_sp_a:       .asciz " A"
 .Ls_ma:         .asciz "mA"
 .Ls_max_sp:     .asciz "Max "
-.Ls_v_reel:     .asciz " V (VBUS réel)"
-.Ls_v_est:      .asciz " V (estimé)"
-.Ls_v_nom_est:  .asciz "Nominal (VBUS estimé)"
-.Ls_v_live_only:.asciz "VBUS réel"
-.Ls_i_mes_vbus: .asciz "Mesuré VBUS"
-.Ls_i_est_eta:  .asciz "Estimé (Bat+Sys / η)"
-.Ls_aucune_src: .asciz "Aucune source"
+.Ls_v_reel:     .asciz " V (VBUS réel)", " V (live VBUS)"
+.Ls_v_est:      .asciz " V (estimé)", " V (estimated)"
+.Ls_v_nom_est:  .asciz "Nominal (VBUS estimé)", "Nominal (VBUS est.)"
+.Ls_v_live_only:.asciz "VBUS réel", "Live VBUS"
+.Ls_i_mes_vbus: .asciz "Mesuré VBUS", "Measured VBUS"
+.Ls_i_est_eta:  .asciz "Estimé (Bat+Sys / η)", "Estimated (Bat+Sys / η)"
+.Ls_aucune_src: .asciz "Aucune source", "No source"
 .Ls_aicl_pfx:   .asciz "⚠ AICL "
 .Ls_ma_slash:   .asciz "mA / "
-.Ls_p_borne:    .asciz "Puissance borne"
-.Ls_p_est:      .asciz "Estimée (sans VBUS)"
-.Ls_p_est_i:    .asciz "Estimée (sans I_VBUS)"
-.Ls_cable_borne:.asciz "Câble+borne (ΔV/ΔI)"
+.Ls_p_borne:    .asciz "Puissance borne", "Charger input power"
+.Ls_p_est:      .asciz "Estimée (sans VBUS)", "Estimated (no VBUS)"
+.Ls_p_est_i:    .asciz "Estimée (sans I_VBUS)", "Estimated (no I_VBUS)"
+.Ls_cable_borne:.asciz "Câble+borne (ΔV/ΔI)", "Cable+charger (ΔV/ΔI)"
 .Ls_ocv_sp:     .asciz "OCV "
-.Ls_moy_sp:     .asciz "Moy "
+.Ls_moy_sp:     .asciz "Moy ", "Avg "
 .Ls_pcth:       .asciz "%/h"
-.Ls_cell_fg:    .asciz "Cellule (Fuel Gauge)"
-.Ls_conso_hdr:  .asciz "CONSO SYSTÈME & RENDEMENT DE CONVERSION"
-.Ls_ptel:       .asciz "PUISSANCE UTILISÉE (TEL)"
-.Ls_sbat:       .asciz "SORTIE BATTERIE"
-.Ls_mes_mat:    .asciz "Mesuré matériel"
-.Ls_est_in_bat: .asciz "Estimé (In·η − Bat)"
-.Ls_0_sort:     .asciz "0 sortant (en recharge)"
-.Ls_drain_bat:  .asciz "Drain actif batterie"
-.Ls_rpmic:      .asciz "RENDEMENT PMIC"
-.Ls_rglob:      .asciz "RENDEMENT GLOBAL"
-.Ls_pertes:     .asciz "PERTES CONV."
-.Ls_bar_leg:    .asciz "Vert : Batterie  •  Ambre : Système  •  Violet : Pertes"
-.Ls_live_ch:    .asciz "HISTORIQUE PUISSANCE (90s)"
-.Ls_leg_in:     .asciz "Entrée"
+.Ls_cell_fg:    .asciz "Cellule (Fuel Gauge)", "Cell (Fuel Gauge)"
+.Ls_conso_hdr:  .asciz "CONSO SYSTÈME & RENDEMENT DE CONVERSION", "SYSTEM DRAW & CONVERSION EFFICIENCY"
+.Ls_ptel:       .asciz "PUISSANCE UTILISÉE (TEL)", "PHONE POWER DRAW"
+.Ls_sbat:       .asciz "SORTIE BATTERIE", "BATTERY DRAIN"
+.Ls_mes_mat:    .asciz "Mesuré matériel", "Hardware measured"
+.Ls_est_in_bat: .asciz "Estimé (In·η − Bat)", "Estimated (In·η − Bat)"
+.Ls_0_sort:     .asciz "0 sortant (en recharge)", "0 drain (charging)"
+.Ls_drain_bat:  .asciz "Drain actif batterie", "Active battery drain"
+.Ls_rpmic:      .asciz "RENDEMENT PMIC", "PMIC EFFICIENCY"
+.Ls_rglob:      .asciz "RENDEMENT GLOBAL", "OVERALL EFFICIENCY"
+.Ls_pertes:     .asciz "PERTES CONV.", "CONV. LOSSES"
+.Ls_bar_leg:    .asciz "Vert : Batterie  •  Ambre : Système  •  Violet : Pertes", "Green: Battery  •  Amber: System  •  Violet: Losses"
+.Ls_live_ch:    .asciz "HISTORIQUE PUISSANCE (90s)", "LIVE POWER HISTORY (90s)"
+.Ls_leg_in:     .asciz "Entrée", "Input"
 .Ls_leg_bat:    .asciz "Bat +/−"
-.Ls_leg_sys:    .asciz "Système"
-.Ls_proto_hdr:  .asciz "PROTOCOLES NÉGOCIÉS"
-.Ls_prof_neg:   .asciz "Profil négocié : "
+.Ls_leg_sys:    .asciz "Système", "System"
+.Ls_proto_hdr:  .asciz "PROTOCOLES NÉGOCIÉS", "NEGOTIATED PROTOCOLS"
+.Ls_prof_neg:   .asciz "Profil négocié : ", "Negotiated profile: "
 .Ls_v_mul:      .asciz " V × "
 .Ls_a_eq:       .asciz " A = "
 .Ls_w_max:      .asciz " W max"
-.Ls_chips_hdr:  .asciz "PUCES MATÉRIELLES & BATTERIE"
-.Ls_cap_sp:     .asciz "Capacité : "
+.Ls_chips_hdr:  .asciz "PUCES MATÉRIELLES & BATTERIE", "HARDWARE CHIPS & BATTERY"
+.Ls_cap_sp:     .asciz "Capacité : ", "Capacity: "
 .Ls_slash_sp:   .asciz " / "
-.Ls_mah_sante:  .asciz " mAh (Santé "
+.Ls_mah_sante:  .asciz " mAh (Santé ", " mAh (Health "
 .Ls_sp_mah:     .asciz " mAh"
-.Ls_cycles_sp:  .asciz "Cycles : "
-.Ls_nd:         .asciz "N/D"
+.Ls_cycles_sp:  .asciz "Cycles : ", "Cycles: "
+.Ls_nd:         .asciz "N/D", "N/A"
 
 // ============================================================================
 // Shared .bss State (hidden for internal PC-relative access across .o files)

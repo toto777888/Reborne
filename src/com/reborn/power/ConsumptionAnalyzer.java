@@ -319,12 +319,12 @@ public final class ConsumptionAnalyzer {
 
     private static String resolveUidName(PackageManager pm, String uidStr) {
         int uid = parseAndroidUid(uidStr);
-        if (uid == 0) return "Système / Kernel (root)";
-        if (uid == 1000) return "Système Android";
-        if (uid == 1001) return "Radio / Téléphonie";
-        if (uid == 1010) return "Wi-Fi Système";
-        if (uid == 1002) return "Bluetooth Système";
-        if (uid == 1027) return "Service NFC";
+        if (uid == 0) return I18n.t("Système / Kernel (root)", "System / Kernel (root)");
+        if (uid == 1000) return I18n.t("Système Android", "Android System");
+        if (uid == 1001) return I18n.t("Radio / Téléphonie", "Radio / Telephony");
+        if (uid == 1010) return I18n.t("Wi-Fi Système", "Wi-Fi System");
+        if (uid == 1002) return I18n.t("Bluetooth Système", "Bluetooth System");
+        if (uid == 1027) return I18n.t("Service NFC", "NFC Service");
         if (uid > 0 && pm != null) {
             try {
                 String[] pkgs = pm.getPackagesForUid(uid);
@@ -337,7 +337,7 @@ public final class ConsumptionAnalyzer {
     }
 
     private static String resolvePackageName(PackageManager pm, String pkg) {
-        if (pm == null || pkg == null) return pkg == null ? "Inconnu" : pkg;
+        if (pm == null || pkg == null) return pkg == null ? I18n.t("Inconnu", "Unknown") : pkg;
         try {
             ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
             CharSequence cs = pm.getApplicationLabel(ai);
@@ -359,21 +359,21 @@ public final class ConsumptionAnalyzer {
 
     private static String labelSubsystem(String key) {
         String k = key.toLowerCase(Locale.US);
-        if (k.equals("screen")) return "Écran";
+        if (k.equals("screen")) return I18n.t("Écran", "Screen");
         if (k.equals("mobile_radio") || k.equals("phone")) return "Modem / 4G-5G";
         if (k.equals("cpu")) return "CPU";
         if (k.equals("wifi")) return "Wi-Fi";
         if (k.equals("bluetooth")) return "Bluetooth";
         if (k.equals("gnss")) return "GPS / GNSS";
         if (k.equals("gpu")) return "GPU";
-        if (k.equals("tpu")) return "TPU / IA";
-        if (k.equals("camera")) return "Caméra";
+        if (k.equals("tpu")) return I18n.t("TPU / IA", "TPU / AI");
+        if (k.equals("camera")) return I18n.t("Caméra", "Camera");
         if (k.equals("audio")) return "Audio";
-        if (k.equals("video")) return "Vidéo";
+        if (k.equals("video")) return I18n.t("Vidéo", "Video");
         if (k.equals("nfc")) return "NFC";
-        if (k.equals("sensors")) return "Capteurs";
+        if (k.equals("sensors")) return I18n.t("Capteurs", "Sensors");
         if (k.equals("wakelock")) return "Wakelocks";
-        if (k.equals("idle") || k.equals("system_services")) return "Système / Veille";
+        if (k.equals("idle") || k.equals("system_services")) return I18n.t("Système / Veille", "System / Idle");
         return key;
     }
 
