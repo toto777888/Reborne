@@ -2284,6 +2284,20 @@ render_settings_modal:
     mov     w5, #0
     bl      ui_text_tr
 
+    mov     w0, #21
+    bl      get_str
+    mov     x2, x0
+    ldrb    w9, [x2]
+    cbnz    w9, .Lsm_pv_ok
+    adr     x2, .Lsm_ver
+.Lsm_pv_ok:
+    mov     w0, #892
+    add     w1, w20, #50
+    ldr     w3, =C_DIM
+    mov     w4, #6
+    mov     w5, #2
+    bl      ui_text
+
     mov     w0, #912
     add     w1, w20, #32
     mov     w2, #72
@@ -2328,6 +2342,20 @@ render_settings_modal:
     mov     w4, #1
     mov     w5, #0
     bl      ui_text_tr
+
+    mov     w0, #21
+    bl      get_str
+    mov     x2, x0
+    ldrb    w9, [x2]
+    cbnz    w9, .Lsm_wv_ok
+    adr     x2, .Lsm_ver
+.Lsm_wv_ok:
+    mov     w0, #1924
+    add     w1, w20, #48
+    ldr     w3, =C_DIM
+    mov     w4, #6
+    mov     w5, #2
+    bl      ui_text
 
     mov     w0, #1944
     add     w1, w20, #30
@@ -2770,6 +2798,7 @@ render_settings_modal:
 .Ls1_mah_dot:   .asciz " mAh • "
 
 .Lsm_title:     .asciz "Paramètres Reborne", "Reborne Settings"
+.Lsm_ver:       .asciz "v1.0.0"
 .Lsm_x:         .asciz "×"
 .Lsm_amoled:    .asciz "Thème AMOLED pur (#000000)", "Pure AMOLED Theme (#000000)"
 .Lsm_amoled_s:  .asciz "Fond noir pur économie OLED", "True black background for OLED power saving"

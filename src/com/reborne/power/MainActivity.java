@@ -55,11 +55,16 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private int overlayAlpha = 90, langMode = I18n.LANG_AUTO;
     private long cachedPollMs = 1000L, lastWidgetMs, lastHistMs, lastAnimMs;
     private int phaseMilli = 0;
+    private String appVersion = "1.0.0";
     private TelemetrySnapshot lastSnap;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        try {
+            String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (vn != null && !vn.isEmpty()) appVersion = vn;
+        } catch (Throwable ignored) {}
         amoled = RebornePrefs.isAmoled(this);
         flowDetailed = RebornePrefs.isFlowDetailed(this);
         flowFullHw = RebornePrefs.isFlowFullHw(this);
@@ -643,12 +648,13 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                   .append(fg).append('\0').append(soc).append('\0').append(wlcC).append('\0')        // 10..12
                   .append(chipsSb).append('\0')                                        // 13
                   .append(AdbBridge.ADB_COMMAND).append('\0')                          // 14
-                  .append(NativeCore.getArchBadge()).append(" • Power Telemetry").append('\0') // 15
+                  .append(NativeCore.getArchBadge()).append(" • v").append(appVersion).append('\0') // 15
                   .append(chassisSb).append('\0')                                      // 16
                   .append(pmicSys).append('\0')                                        // 17
                   .append(cpuBuck).append('\0')                                        // 18
                   .append(dispBoost).append('\0')                                      // 19
-                  .append(fastIc).append('\0');                                        // 20
+                  .append(fastIc).append('\0')                                         // 20
+                  .append('v').append(appVersion).append('\0');                        // 21
 
         NativeCore.nativeUiUpdateTelemetry(telBuf, strBuilder.toString().getBytes(StandardCharsets.UTF_8));
     }

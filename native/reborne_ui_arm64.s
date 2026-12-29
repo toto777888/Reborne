@@ -7084,7 +7084,7 @@ fmt_main_pmic_eta:
 .Lf_255_u:      .float 255.0
 
 .Ls_reborne:    .asciz "REBORNE"
-.Ls_sub_def:    .asciz "ARM64-ASM • Power Telemetry"
+.Ls_sub_def:    .asciz "ARM64-ASM • v1.0.0"
 .Ls_notif:      .asciz "NOTIF"
 .Ls_adb:        .asciz "ADB"
 .Ls_tab0:       .asciz "Charge & Flux", "Charge & Flow"
