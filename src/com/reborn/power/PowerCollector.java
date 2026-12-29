@@ -29,144 +29,80 @@ import java.util.Map;
 public final class PowerCollector {
     private static final String MARKER = "__REBORN_END__";
 
-    private static final String LOOP_SCRIPT =
+    private static String buildLoopScript() {
+        return "h(){ head -n1 \"$1\" 2>/dev/null;};P=/sys/class/power_supply;" +
+            "gt(){ [ -r \"$1/trans_stat\" ]&&echo \"@GPU_TS:$(awk '/^[ *]*[0-9]+:/{f=$1;gsub(/[^0-9]/,\"\",f);if(f>0&&$NF~/^[0-9]+$/)printf \"%s:%s,\",f,$NF}' \"$1/trans_stat\" 2>/dev/null)\";};" +
             "while read c;do " +
             "if [ \"$c\" = D ];then " +
-            "for d in /sys/class/power_supply/*;do [ -e \"$d\" ]||continue;echo \"@CHIP:${d##*/}|$(readlink -f \"$d\" 2>/dev/null)|$(cat \"$d/device/name\" 2>/dev/null)|$(cat \"$d/device/modalias\" 2>/dev/null)\";done;" +
+            "for d in $P/*;do [ -e \"$d\" ]||continue;echo \"@CHIP:${d##*/}|$(readlink -f \"$d\" 2>/dev/null)|$(cat \"$d/device/name\" 2>/dev/null)|$(cat \"$d/device/modalias\" 2>/dev/null)\";done;" +
             "for b in i2c platform spmi;do t=i2c;[ \"$b\" = platform ]&&t=plat;[ \"$b\" = spmi ]&&t=spmi;for drv in /sys/bus/$b/drivers/*;do [ -d \"$drv\" ]||continue;n=\"${drv##*/}\";" +
             "case \"$n\" in *chg*|*charg*|*fgu*|*fuel*|*gauge*|*pmic*|*typec*|*tcpc*|*ucsi*|*afc*|*wlc*|*wireless*|*pump*|*sgm415*|*bq25*|*bq24*|*bq27*|*sy697*|*upm6*|*eta69*|*fan540*|*rt94*|*rt975*|*rt171*|*hl70*|*hl71*|*mp27*|*sc85*|*sc898*|*ln800*|*nu21*|*nu16*|*pca946*|*max77*|*max17*|*s2mu*|*s2mp*|*s2mg*|*s2asl*|*s2miw*|*s2dos*|*sm57*|*sm54*|*sm56*|*smb1*|*mt63*|*cw201*|*cw221*|*lc709*|*fusb30*|*ptn51*|*tusb32*|*husb31*|*wusb38*|*p941*|*p922*|*p938*|*stwlc*|*cps40*|*sc27xx-reg*|*sc27xx-pd*|*sc2730*|*cpudvfs*|*ocp813*|*tps651*|*sm5109*|*rt4801*|*ktz886*|*lm369*|*lm362*|*fan535*|*syr82*|*syr83*|*pm8*|*rpmh*reg*|*wled*|*oled*|*amoled*|*exynos-dsim*|*drmdsim*|*mdss*dsi*|*msm-dsi*|*mtk*disp*|*sprd*dpu*|qcom-spmi-gpio|spmi-temp-alarm|bcl_pmic5|rtc-pm8xxx|qcom-spmi-adc5) " +
             "mc=0;case \"$n\" in qcom-spmi-gpio|spmi-temp-alarm|bcl_pmic5|qpnp-amoled-regulator|rtc-pm8xxx|qcom-spmi-adc5) mc=1;;esac;" +
             "for ch in \"$drv\"/*;do cn=\"${ch##*/}\";case \"$cn\" in bind|unbind|uevent|module) continue;;esac;[ \"$t\" = i2c ]&&case \"$cn\" in [0-9]*-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]);;*) continue;;esac;echo \"@DRV:$t|$n|$cn|$(readlink -f \"$ch\" 2>/dev/null)\";[ \"$mc\" = 0 ]&&break;done;;esac;done;done;" +
             "[ -e /sys/class/qcom-battery/charge_pump_enable ]&&echo \"@QCOM_BAT:pump\";" +
-            "[ -e /sys/class/qcom-battery/wls_en -o -e /sys/class/power_supply/wireless ]&&echo \"@QCOM_BAT:wls\";" +
+            "[ -e /sys/class/qcom-battery/wls_en -o -e $P/wireless ]&&echo \"@QCOM_BAT:wls\";" +
             "for bl in /sys/class/backlight/*;do [ -d \"$bl\" ]&&echo \"@BL_NAME:${bl##*/}|$(readlink -f \"$bl\" 2>/dev/null)\"&&break;done;" +
-            "for p in /sys/devices/platform/*/*/*/usb_power_delivery/pd* /sys/class/usb_power_delivery/pd*;do [ -d \"$p\" ]||continue;echo \"@PD_REV:$(cat \"$p/revision\" 2>/dev/null)\";" +
-            "for k in \"$p\"/source-capabilities/* \"$p\"/sink-capabilities/*;do [ -d \"$k\" ]||continue;echo \"@PD_CAP:${k##*/}|$(cat \"$k/voltage\" 2>/dev/null)|$(cat \"$k/maximum_current\" \"$k/operational_current\" 2>/dev/null|head -n1)\";done;done;" +
-            "echo \"@SOC:$(getprop ro.soc.manufacturer) $(getprop ro.soc.model) $(getprop ro.board.platform)\";" +
-            "[ ! -r /sys/class/power_supply/battery/charge_full ]&&LC=$(dumpsys batterystats --charged 2>/dev/null|grep -m1 -E 'Last learned|Estimated battery capacity:'|sed -E 's/[^0-9]*([0-9]+).*/\\1/')&&[ -n \"$LC\" ]&&echo \"@BAT_LEARNED_MAH:$LC\";" +
-            "for cf in /sys/class/power_supply/battery/cycle_count /sys/class/power_supply/battery/batt_cycle /sys/class/power_supply/battery/fg_cycle /sys/class/power_supply/bms/cycle_count /sys/class/power_supply/maxfg/cycle_count;do [ -r \"$cf\" ]&&CV=$(head -n1 \"$cf\" 2>/dev/null)&&[ \"$CV\" -gt 0 ] 2>/dev/null&&echo \"@BAT_CYCLE:$CV\"&&break;done;" +
-            "[ -r /efs/FactoryApp/batt_discharge_level ]&&DL=$(head -n1 /efs/FactoryApp/batt_discharge_level 2>/dev/null)&&[ \"$DL\" -gt 0 ] 2>/dev/null&&echo \"@BAT_DISCH_LVL:$DL\";" +
-            "for af in /sys/class/power_supply/battery/fg_asoc /efs/FactoryApp/asoc;do [ -r \"$af\" ]&&AV=$(head -n1 \"$af\" 2>/dev/null)&&[ \"$AV\" -gt 0 ] 2>/dev/null&&echo \"@BAT_ASOC:$AV\"&&break;done;" +
-            "[ -r /proc/stat ]&&echo \"@CPU_STAT:$(head -n1 /proc/stat 2>/dev/null)\";" +
+            AdbServer.pdCapCmd() + ";" +
+            "[ ! -r $P/battery/charge_full ]&&" + AdbServer.learnedCapCmd() + ";" +
+            "for cf in $P/battery/cycle_count $P/battery/batt_cycle $P/battery/fg_cycle $P/bms/cycle_count $P/maxfg/cycle_count;do [ -r \"$cf\" ]&&CV=$(h \"$cf\")&&[ \"$CV\" -gt 0 ] 2>/dev/null&&echo \"@BAT_CYCLE:$CV\"&&break;done;" +
+            "[ -r /efs/FactoryApp/batt_discharge_level ]&&DL=$(h /efs/FactoryApp/batt_discharge_level)&&[ \"$DL\" -gt 0 ] 2>/dev/null&&echo \"@BAT_DISCH_LVL:$DL\";" +
+            "for af in $P/battery/fg_asoc /efs/FactoryApp/asoc;do [ -r \"$af\" ]&&AV=$(h \"$af\")&&[ \"$AV\" -gt 0 ] 2>/dev/null&&echo \"@BAT_ASOC:$AV\"&&break;done;" +
+            "[ -r /proc/stat ]&&echo \"@CPU_STAT:$(h /proc/stat)\";" +
             "echo " + MARKER + ";" +
             "elif [ \"$c\" = R ];then " +
-            "for d in /sys/class/power_supply/*;do [ -r \"$d/uevent\" ]||continue;echo \"@PSY:${d##*/}\";cat \"$d/uevent\" 2>/dev/null;" +
-            "for x in voltage_now current_now usb_type voltage_max input_current_limit constant_charge_current voltage_ocv;do [ -r \"$d/$x\" ]&&echo \"POWER_SUPPLY_$(echo $x|tr a-z A-Z)=$(head -n1 \"$d/$x\" 2>/dev/null)\";done;done;" +
-            "for f in resistance resistance_avg charge_details charging_speed charge_stage charge_limit constant_charge_current constant_charge_voltage;do [ -r /sys/class/power_supply/battery/$f ]&&echo \"@BAT_$f:$(head -n1 /sys/class/power_supply/battery/$f 2>/dev/null)\";done;" +
-            "for f in real_type pd_active quick_charge_type;do [ -r /sys/class/power_supply/usb/$f ]&&echo \"@USB_$f:$(head -n1 /sys/class/power_supply/usb/$f 2>/dev/null)\";done;" +
-            "[ -r /sys/class/power_supply/usb/device/non_compliant_reasons ]&&echo \"@USB_non_compliant:$(head -n1 /sys/class/power_supply/usb/device/non_compliant_reasons 2>/dev/null)\";" +
-            "[ -r /proc/stat ]&&echo \"@CPU_STAT:$(head -n1 /proc/stat 2>/dev/null)\";" +
-            "for bl in /sys/class/backlight/*;do [ -d \"$bl\" ]||continue;b=$(head -n1 \"$bl/actual_brightness\" 2>/dev/null);[ -z \"$b\" ]&&b=$(head -n1 \"$bl/brightness\" 2>/dev/null);m=$(head -n1 \"$bl/max_brightness\" 2>/dev/null);[ -n \"$b\" ]&&[ -n \"$m\" ]&&[ \"$m\" -gt 0 ] 2>/dev/null&&echo \"@BL:$b|$m\"&&break;done;" +
-            "if [ -r /sys/class/kgsl/kgsl-3d0/clock_mhz ];then echo \"@GPU_M:$(head -n1 /sys/class/kgsl/kgsl-3d0/clock_mhz 2>/dev/null)|$(head -n1 /sys/class/kgsl/kgsl-3d0/max_clock_mhz 2>/dev/null)|$(head -n1 /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null)\";" +
-            "elif [ -r /sys/class/kgsl/kgsl-3d0/gpubusy ];then echo \"@GPU_KGSL_BUSY:$(head -n1 /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null)|$(head -n1 /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null)\";" +
-            "elif [ -r /sys/class/misc/mali0/device/cur_freq ];then g=/sys/class/misc/mali0/device;u=$(head -n1 \"$g/utilization\" 2>/dev/null);[ -z \"$u\" ]&&u=$(head -n1 \"$g/gpu_busy_percentage\" 2>/dev/null);mn=$(head -n1 \"$g/min_freq\" 2>/dev/null);[ -z \"$mn\" ]&&mn=$(head -n1 \"$g/hint_min_freq\" 2>/dev/null);echo \"@GPU_H:$(head -n1 \"$g/cur_freq\" 2>/dev/null)|$(head -n1 \"$g/max_freq\" 2>/dev/null)|$u|$mn\";" +
-            "[ -r \"$g/trans_stat\" ]&&echo \"@GPU_TS:$(awk '/^[ *]*[0-9]+:/{f=$1;gsub(/[^0-9]/,\"\",f);if(f>0&&$NF~/^[0-9]+$/)printf \"%s:%s,\",f,$NF}' \"$g/trans_stat\" 2>/dev/null)\";" +
-            "elif [ -r /sys/kernel/gpu/gpu_clock ];then echo \"@GPU_H:$(head -n1 /sys/kernel/gpu/gpu_clock 2>/dev/null)|$(head -n1 /sys/kernel/gpu/gpu_max_clock 2>/dev/null)|$(head -n1 /sys/kernel/gpu/gpu_busy 2>/dev/null)|$(head -n1 /sys/kernel/gpu/gpu_min_clock 2>/dev/null)\";" +
-            "else for g in /sys/class/devfreq/*gpu* /sys/class/devfreq/*g3d* /sys/class/devfreq/*mali* /sys/class/devfreq/*pvr* /sys/class/devfreq/*rgx* /sys/class/devfreq/*gpufreq* /sys/devices/platform/*mali*;do [ -r \"$g/cur_freq\" ]||continue;u=$(head -n1 \"$g/device/utilization\" 2>/dev/null);[ -z \"$u\" ]&&u=$(head -n1 \"$g/utilization\" 2>/dev/null);[ -z \"$u\" ]&&u=$(head -n1 \"$g/gpu_busy_percentage\" 2>/dev/null);echo \"@GPU_H:$(head -n1 \"$g/cur_freq\" 2>/dev/null)|$(head -n1 \"$g/max_freq\" 2>/dev/null)|$u|$(head -n1 \"$g/min_freq\" 2>/dev/null)\";" +
-            "[ -r \"$g/trans_stat\" ]&&echo \"@GPU_TS:$(awk '/^[ *]*[0-9]+:/{f=$1;gsub(/[^0-9]/,\"\",f);if(f>0&&$NF~/^[0-9]+$/)printf \"%s:%s,\",f,$NF}' \"$g/trans_stat\" 2>/dev/null)\";break;done;fi;" +
-            "[ -r /sys/kernel/ged/hal/gpu_utilization ]&&echo \"@GPU_GED:$(head -n1 /sys/kernel/ged/hal/gpu_utilization 2>/dev/null)\";" +
+            "for d in $P/*;do [ -r \"$d/uevent\" ]||continue;echo \"@PSY:${d##*/}\";cat \"$d/uevent\" 2>/dev/null;" +
+            "for x in voltage_now current_now usb_type voltage_max input_current_limit constant_charge_current voltage_ocv;do [ -r \"$d/$x\" ]&&echo \"POWER_SUPPLY_$(echo $x|tr a-z A-Z)=$(h \"$d/$x\")\";done;done;" +
+            "for f in resistance resistance_avg charge_details charging_speed charge_stage charge_limit constant_charge_current constant_charge_voltage;do [ -r $P/battery/$f ]&&echo \"@BAT_$f:$(h $P/battery/$f)\";done;" +
+            "for f in real_type pd_active quick_charge_type;do [ -r $P/usb/$f ]&&echo \"@USB_$f:$(h $P/usb/$f)\";done;" +
+            "[ -r $P/usb/device/non_compliant_reasons ]&&echo \"@USB_non_compliant:$(h $P/usb/device/non_compliant_reasons)\";" +
+            "[ -r /proc/stat ]&&echo \"@CPU_STAT:$(h /proc/stat)\";" +
+            "for bl in /sys/class/backlight/*;do [ -d \"$bl\" ]||continue;b=$(h \"$bl/actual_brightness\");[ -z \"$b\" ]&&b=$(h \"$bl/brightness\");m=$(h \"$bl/max_brightness\");[ -n \"$b\" ]&&[ -n \"$m\" ]&&[ \"$m\" -gt 0 ] 2>/dev/null&&echo \"@BL:$b|$m\"&&break;done;" +
+            "K=/sys/class/kgsl/kgsl-3d0;if [ -r $K/clock_mhz ];then echo \"@GPU_M:$(h $K/clock_mhz)|$(h $K/max_clock_mhz)|$(h $K/gpu_busy_percentage)\";" +
+            "elif [ -r $K/gpubusy ];then echo \"@GPU_KGSL_BUSY:$(h $K/gpubusy)|$(h $K/max_gpuclk)\";" +
+            "elif [ -r /sys/class/misc/mali0/device/cur_freq ];then g=/sys/class/misc/mali0/device;u=$(h \"$g/utilization\");[ -z \"$u\" ]&&u=$(h \"$g/gpu_busy_percentage\");mn=$(h \"$g/min_freq\");[ -z \"$mn\" ]&&mn=$(h \"$g/hint_min_freq\");echo \"@GPU_H:$(h \"$g/cur_freq\")|$(h \"$g/max_freq\")|$u|$mn\";gt \"$g\";" +
+            "elif [ -r /sys/kernel/gpu/gpu_clock ];then echo \"@GPU_H:$(h /sys/kernel/gpu/gpu_clock)|$(h /sys/kernel/gpu/gpu_max_clock)|$(h /sys/kernel/gpu/gpu_busy)|$(h /sys/kernel/gpu/gpu_min_clock)\";" +
+            "else for g in /sys/class/devfreq/*gpu* /sys/class/devfreq/*g3d* /sys/class/devfreq/*mali* /sys/class/devfreq/*pvr* /sys/class/devfreq/*rgx* /sys/class/devfreq/*gpufreq* /sys/devices/platform/*mali*;do [ -r \"$g/cur_freq\" ]||continue;u=$(h \"$g/device/utilization\");[ -z \"$u\" ]&&u=$(h \"$g/utilization\");[ -z \"$u\" ]&&u=$(h \"$g/gpu_busy_percentage\");echo \"@GPU_H:$(h \"$g/cur_freq\")|$(h \"$g/max_freq\")|$u|$(h \"$g/min_freq\")\";gt \"$g\";break;done;fi;" +
+            "[ -r /sys/kernel/ged/hal/gpu_utilization ]&&echo \"@GPU_GED:$(h /sys/kernel/ged/hal/gpu_utilization)\";" +
             "echo " + MARKER + ";" +
             "elif [ \"$c\" = T ];then " +
-            "dumpsys thermalservice 2>/dev/null|awk '/Current temperatures from HAL:/{s=1;buf=\"\";next}/Current cooling devices from HAL:/{s=2;buf=\"\";next}/Temperature static/{s=0;buf=\"\"}s==1{gsub(/\\r/,\"\");if(/Temperature\\{/){buf=$0}else if(buf!=\"\"){buf=buf $0}if(buf!=\"\"&&buf~/}/){v=buf;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);f=v+0;t=buf;sub(/.*mType=/,\"\",t);sub(/,.*/,\"\",t);i=t+0;n=buf;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);gsub(/^[ \\t]+|[ \\t]+$/,\"\",n);l=tolower(n);q=buf;sub(/.*mStatus=/,\"\",q);sub(/}.*/,\"\",q);u=q+0;buf=\"\";if(f>-30&&f<140){if(i==0||l~/^cpu|cputop|cluster[0-9]|big|mid|little|soc-thm|ank[0-9]|prometheus/){if(!hc||f>tc){tc=f;hc=1}}else if(i==1||l~/gpu|g3d|kgsl/){if(!hg||f>tg){tg=f;hg=1}}else if(i==9||l~/tpu|npu/){if(!ht||f>tt){tt=f;ht=1}}else if(i==3||l~/skin|board-thm/){if(!hs||f>ts){ts=f;hs=1}}else if(l~/qi_therm|wlc|wireless/){tq=f;hq=1}else if(l~/usb_pwr_therm2|cp_|pca946|charge_pump/){tp=f;hp=1}else if(l~/usb_pwr_therm|chg|pmic|pm8|quiet_therm|usb-thm/){if(!hm||l~/chg|usb_pwr_therm$/){tm=f;hm=1}}else if(l~/disp_therm|display|panel/){td=f;hd=1}}if(u>=1&&u>bs){bs=u;hot=n\" \"sprintf(\"%.1f\",f)\"°C\"}}}s==2&&/mType=1,/{v=$0;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);n=$0;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);if(v+0>0)cl=cl?cl\",\"n\"=\"v:n\"=\"v}END{if(cl)print \"@THERM_COOL:\"cl;if(hot)print \"@THERM_HOT:\"hot;c=\"\";if(hc)c=c\"cpu=\"sprintf(\"%.1f\",tc)\",\";if(hg)c=c\"gpu=\"sprintf(\"%.1f\",tg)\",\";if(ht)c=c\"tpu=\"sprintf(\"%.1f\",tt)\",\";if(hm)c=c\"pmic=\"sprintf(\"%.1f\",tm)\",\";if(hp)c=c\"pump=\"sprintf(\"%.1f\",tp)\",\";if(hq)c=c\"qi=\"sprintf(\"%.1f\",tq)\",\";if(hs)c=c\"skin=\"sprintf(\"%.1f\",ts)\",\";if(hd)c=c\"disp=\"sprintf(\"%.1f\",td)\",\";if(c)print \"@THERM_CHIPS:\"c}';" +
-            "DB=$(dumpsys display 2>/dev/null|grep -m1 'Display Brightness='|sed -E 's/.*Display Brightness=([0-9.]+).*/\\1/');[ -n \"$DB\" ]&&echo \"@BL_DISP:$DB\";" +
+            AdbServer.thermCmd() + ";" +
             "echo " + MARKER + ";elif [ \"$c\" = Q ];then break;fi;done\n";
+    }
 
-    private static final String[] PUMP_KEYS = {
-            "pca946", "bq259", "sc855", "sc856", "sc857", "ln800", "nu210", "rt975",
-            "upm672", "div2", "cp_master", "cp_slave", "charge_pump", "charger_pump", "s2asl", "vooc"
-    };
+    private static final String PUMP_CSV =
+            "pca946,bq259,sc855,sc856,sc857,ln800,nu210,rt975,upm672,div2,cp_master,cp_slave,charge_pump,charger_pump,s2asl,vooc";
 
-    private static final String[] CHIP_TABLE = {
-            "max77759tcpc", "Maxim MAX77759 TCPC",
-            "max77759chrg", "Maxim MAX77759 Charger",
-            "max77759", "Maxim MAX77759 PMIC",
-            "max77729", "Maxim MAX77729 PMIC",
-            "max77705", "Maxim MAX77705 PMIC",
-            "pca9468", "NXP PCA9468 (Direct PPS)",
-            "google,cpm", "Google CPM (Charging Power Mgr)",
-            "bq25980", "TI BQ25980 (Charge Pump)",
-            "bq25890", "TI BQ25890 Charger",
-            "sc8551", "Southchip SC8551 (2:1)",
-            "ln8000", "Lion Semi LN8000 (2:1)",
-            "mt6360", "MediaTek MT6360 PMIC",
-            "mt6375", "MediaTek MT6375 PMIC",
-            "pm8350", "Qualcomm PM8350B PMIC",
-            "smb1396", "Qualcomm SMB1396 Charge Pump",
-            "p9412", "Renesas / IDT P9412 (Qi 23W EPP)",
-            "p9415", "Renesas / IDT P9415 (Qi EPP)",
-            "p9418", "Renesas / IDT P9418 (Qi EPP)",
-            "p9221", "Renesas / IDT P9221 (Qi EPP)",
-            "p9222", "Renesas / IDT P9222 (Qi EPP)",
-            "p9382", "Renesas / IDT P9382 (Qi 30W)",
-            "stwlc98", "STMicro STWLC98 (Qi 50W EPP)",
-            "stwlc88", "STMicro STWLC88 (Qi 50W EPP)",
-            "stwlc68", "STMicro STWLC68 (Qi 15W EPP)",
-            "stwlc38", "STMicro STWLC38 (Qi 15W)",
-            "cps4038", "ConvenientPower CPS4038 (Qi 50W)",
-            "cps4035", "ConvenientPower CPS4035 (Qi 30W)",
-            "nu1619", "NuVolta NU1619 (Qi 15W)",
-            "nu1668", "NuVolta NU1668 (Qi 50W)",
-            "max20339", "Maxim MAX20339 (OVP USB-C)",
-            "sgm4154", "SG Micro SGM4154x Charger",
-            "sgm4151", "SG Micro SGM4151x Charger",
-            "sy6970", "Silergy SY6970 Charger",
-            "sy6974", "Silergy SY6974 Charger",
-            "upm6910", "Unisemi UPM6910 Charger",
-            "upm6720", "Unisemi UPM6720 (2:1)",
-            "eta6937", "ETA6937 Charger",
-            "fan54015", "Fairchild FAN54015 Charger",
-            "bq2560", "TI BQ2560x Charger",
-            "rt9467", "Richtek RT9467 Charger",
-            "rt9471", "Richtek RT9471 Charger",
-            "rt9759", "Richtek RT9759 (2:1)",
-            "hl7005", "Halo HL7005 Charger",
-            "hl7139", "Halo HL7139 (2:1)",
-            "mp2731", "MPS MP2731 Charger",
-            "sc8989", "Southchip SC89890 Charger",
-            "s2mu106", "Samsung S2MU106 PMIC",
-            "s2mu005", "Samsung S2MU005 PMIC",
-            "sm5714", "Silicon Mitus SM5714 PMIC",
-            "fusb302", "Onsemi FUSB302 TCPC",
-            "rt1711", "Richtek RT1711H TCPC",
-            "rt1715", "Richtek RT1715 TCPC",
-            "ptn5110", "NXP PTN5110 TCPC",
-            "cw2015", "CellWise CW2015 Fuel Gauge",
-            "cw2217", "CellWise CW2217 Fuel Gauge",
-            "max172", "Maxim MAX172xx Fuel Gauge",
-            "max170", "Maxim MAX170xx Fuel Gauge",
-            "bq27", "TI BQ27xxx Fuel Gauge",
-            "gpio_afc", "Samsung AFC Fast Charge",
-            "ocp8137", "Orient-Chip OCP8137 Boost (Écran/LED)",
-            "ocp813", "Orient-Chip OCP813x Boost (Écran)",
-            "tps65132", "TI TPS65132 Bias (Écran)",
-            "sm5109", "Silicon Mitus SM5109 Bias (Écran)",
-            "rt4801", "Richtek RT4801 Bias (Écran)",
-            "ktz8866", "Kinetic KTZ8866 Boost (Rétroéclairage)",
-            "lm3697", "TI LM3697 Boost (Rétroéclairage)",
-            "lm3627", "TI LM3627x Boost (Écran/LED)",
-            "fan53555", "Fairchild FAN53555 Buck (CPU)",
-            "syr827", "Silergy SYR827 Buck (CPU)",
-            "syr837", "Silergy SYR837 Buck (CPU)",
-            "s2mpg10", "Samsung S2MPG10 Main PMIC",
-            "s2mpg11", "Samsung S2MPG11 Sub-PMIC (Écran/IO)",
-            "s2mpg12", "Samsung S2MPG12 Main PMIC",
-            "s2mpg13", "Samsung S2MPG13 Sub-PMIC (Écran/IO)",
-            "s2mpg14", "Samsung S2MPG14 Main PMIC",
-            "s2mpg15", "Samsung S2MPG15 Sub-PMIC (Écran/IO)",
-            "s2dos05", "Samsung S2DOS05 OLED Boost",
-            "s2mps", "Samsung S2MPS Main PMIC",
-            "pm8550", "Qualcomm PM8550 Main PMIC",
-            "pm8450", "Qualcomm PM8450 Main PMIC",
-            "pm8350", "Qualcomm PM8350 Main PMIC",
-            "pmk8350", "Qualcomm PMK8350 PMIC",
-            "qti-oledb", "Qualcomm OLED Boost",
-            "spmi-wled", "Qualcomm WLED Boost",
-            "mt6359", "MediaTek MT6359 Main PMIC",
-            "mt6363", "MediaTek MT6363 Main PMIC",
-            "mt6368", "MediaTek MT6368 Sub-PMIC",
-            "mt6373", "MediaTek MT6373 Sub-PMIC",
-            "max77826", "Maxim MAX77826 PMIC/Boost"
-    };
+    private static final String CHIP_CSV =
+            "max77759tcpc|Maxim MAX77759 TCPC\nmax77759chrg|Maxim MAX77759 Charger\nmax77759|Maxim MAX77759 PMIC\n" +
+            "max77729|Maxim MAX77729 PMIC\nmax77705|Maxim MAX77705 PMIC\npca9468|NXP PCA9468 (Direct PPS)\n" +
+            "google,cpm|Google CPM (Charging Power Mgr)\nbq25980|TI BQ25980 (Charge Pump)\nbq25890|TI BQ25890 Charger\n" +
+            "sc8551|Southchip SC8551 (2:1)\nln8000|Lion Semi LN8000 (2:1)\nmt6360|MediaTek MT6360 PMIC\n" +
+            "mt6375|MediaTek MT6375 PMIC\npm8350|Qualcomm PM8350B PMIC\nsmb1396|Qualcomm SMB1396 Charge Pump\n" +
+            "p9412|Renesas / IDT P9412 (Qi 23W EPP)\np9415|Renesas / IDT P9415 (Qi EPP)\np9418|Renesas / IDT P9418 (Qi EPP)\n" +
+            "p9221|Renesas / IDT P9221 (Qi EPP)\np9222|Renesas / IDT P9222 (Qi EPP)\np9382|Renesas / IDT P9382 (Qi 30W)\n" +
+            "stwlc98|STMicro STWLC98 (Qi 50W EPP)\nstwlc88|STMicro STWLC88 (Qi 50W EPP)\nstwlc68|STMicro STWLC68 (Qi 15W EPP)\n" +
+            "stwlc38|STMicro STWLC38 (Qi 15W)\ncps4038|ConvenientPower CPS4038 (Qi 50W)\ncps4035|ConvenientPower CPS4035 (Qi 30W)\n" +
+            "nu1619|NuVolta NU1619 (Qi 15W)\nnu1668|NuVolta NU1668 (Qi 50W)\nmax20339|Maxim MAX20339 (OVP USB-C)\n" +
+            "sgm4154|SG Micro SGM4154x Charger\nsgm4151|SG Micro SGM4151x Charger\nsy6970|Silergy SY6970 Charger\n" +
+            "sy6974|Silergy SY6974 Charger\nupm6910|Unisemi UPM6910 Charger\nupm6720|Unisemi UPM6720 (2:1)\n" +
+            "eta6937|ETA6937 Charger\nfan54015|Fairchild FAN54015 Charger\nbq2560|TI BQ2560x Charger\n" +
+            "rt9467|Richtek RT9467 Charger\nrt9471|Richtek RT9471 Charger\nrt9759|Richtek RT9759 (2:1)\n" +
+            "hl7005|Halo HL7005 Charger\nhl7139|Halo HL7139 (2:1)\nmp2731|MPS MP2731 Charger\nsc8989|Southchip SC89890 Charger\n" +
+            "s2mu106|Samsung S2MU106 PMIC\ns2mu005|Samsung S2MU005 PMIC\nsm5714|Silicon Mitus SM5714 PMIC\n" +
+            "fusb302|Onsemi FUSB302 TCPC\nrt1711|Richtek RT1711H TCPC\nrt1715|Richtek RT1715 TCPC\nptn5110|NXP PTN5110 TCPC\n" +
+            "cw2015|CellWise CW2015 Fuel Gauge\ncw2217|CellWise CW2217 Fuel Gauge\nmax172|Maxim MAX172xx Fuel Gauge\n" +
+            "max170|Maxim MAX170xx Fuel Gauge\nbq27|TI BQ27xxx Fuel Gauge\ngpio_afc|Samsung AFC Fast Charge\n" +
+            "ocp8137|Orient-Chip OCP8137 Boost (Écran/LED)\nocp813|Orient-Chip OCP813x Boost (Écran)\n" +
+            "tps65132|TI TPS65132 Bias (Écran)\nsm5109|Silicon Mitus SM5109 Bias (Écran)\nrt4801|Richtek RT4801 Bias (Écran)\n" +
+            "ktz8866|Kinetic KTZ8866 Boost (Rétroéclairage)\nlm3697|TI LM3697 Boost (Rétroéclairage)\n" +
+            "lm3627|TI LM3627x Boost (Écran/LED)\nfan53555|Fairchild FAN53555 Buck (CPU)\nsyr827|Silergy SYR827 Buck (CPU)\n" +
+            "syr837|Silergy SYR837 Buck (CPU)\ns2mpg10|Samsung S2MPG10 Main PMIC\ns2mpg11|Samsung S2MPG11 Sub-PMIC (Écran/IO)\n" +
+            "s2mpg12|Samsung S2MPG12 Main PMIC\ns2mpg13|Samsung S2MPG13 Sub-PMIC (Écran/IO)\ns2mpg14|Samsung S2MPG14 Main PMIC\n" +
+            "s2mpg15|Samsung S2MPG15 Sub-PMIC (Écran/IO)\ns2dos05|Samsung S2DOS05 OLED Boost\ns2mps|Samsung S2MPS Main PMIC\n" +
+            "pm8550|Qualcomm PM8550 Main PMIC\npm8450|Qualcomm PM8450 Main PMIC\npm8350|Qualcomm PM8350 Main PMIC\n" +
+            "pmk8350|Qualcomm PMK8350 PMIC\nqti-oledb|Qualcomm OLED Boost\nspmi-wled|Qualcomm WLED Boost\n" +
+            "mt6359|MediaTek MT6359 Main PMIC\nmt6363|MediaTek MT6363 Main PMIC\nmt6368|MediaTek MT6368 Sub-PMIC\n" +
+            "mt6373|MediaTek MT6373 Sub-PMIC\nmax77826|Maxim MAX77826 PMIC/Boost";
 
     private final Context appCtx;
     private final BatteryManager batteryManager;
@@ -282,8 +218,9 @@ public final class PowerCollector {
             Process p = new ProcessBuilder(suBin).redirectErrorStream(false).start();
             OutputStream os = p.getOutputStream();
             BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.US_ASCII), 4096);
-            String init = "id\n" + LOOP_SCRIPT + "D\n";
-            os.write(init.getBytes(StandardCharsets.US_ASCII));
+            os.write("id\n".getBytes(StandardCharsets.US_ASCII));
+            os.write(buildLoopScript().getBytes(StandardCharsets.US_ASCII));
+            os.write("D\n".getBytes(StandardCharsets.US_ASCII));
             os.flush();
             List<String> lines = readUntilMarker(br);
             boolean isUid0 = false;
@@ -325,7 +262,7 @@ public final class PowerCollector {
                 if (rp != null) {
                     OutputStream os = rp.stdin;
                     BufferedReader br = new BufferedReader(new InputStreamReader(rp.stdout, StandardCharsets.US_ASCII), 4096);
-                    os.write(LOOP_SCRIPT.getBytes(StandardCharsets.US_ASCII));
+                    os.write(buildLoopScript().getBytes(StandardCharsets.US_ASCII));
                     os.write("D\n".getBytes(StandardCharsets.US_ASCII));
                     os.flush();
                     List<String> lines = readUntilMarker(br);
@@ -2016,17 +1953,11 @@ public final class PowerCollector {
         String scTag = (!pmicId.isEmpty() && pmicId.matches("\\d{4}")) ? ("SC" + pmicId) : "SC27xx";
 
         String role = null, key = null, model = null;
-        if (low.contains("sgm415") || low.contains("bq258") || low.contains("bq256") || low.contains("bq241")
-                || low.contains("bq242") || low.contains("sy697") || low.contains("upm69") || low.contains("eta69")
-                || low.contains("fan540") || low.contains("rt946") || low.contains("rt947") || low.contains("hl700")
-                || low.contains("mp273") || low.contains("sc898") || low.contains("max77759chrg")
-                || low.contains("mt6360") || low.contains("mt6375") || low.contains("s2mu") || low.contains("sm5714")) {
+        if (AdbServer.hasAny(low, "sgm415,bq258,bq256,bq241,bq242,sy697,upm69,eta69,fan540,rt946,rt947,hl700,mp273,sc898,max77759chrg,mt6360,mt6375,s2mu,sm5714")) {
             role = "PMIC Chargeur (Buck)";
             key = "chg_" + comm;
             model = prettifyChipName(drvName, "");
-        } else if (low.contains("pca946") || low.contains("bq259") || low.contains("sc855") || low.contains("sc856")
-                || low.contains("sc857") || low.contains("ln800") || low.contains("nu210") || low.contains("rt975")
-                || low.contains("hl713") || low.contains("upm672") || low.contains("smb139") || low.contains("s2asl")) {
+        } else if (AdbServer.hasAny(low, "pca946,bq259,sc855,sc856,sc857,ln800,nu210,rt975,hl713,upm672,smb139,s2asl")) {
             role = "Chargeur Direct / PPS";
             key = "cp_" + comm;
             model = prettifyChipName(drvName, "");
@@ -2034,23 +1965,19 @@ public final class PowerCollector {
             role = "Fuel Gauge (Jauge)";
             key = "fg_sc27";
             model = "Unisoc " + scTag + " Fuel Gauge (FGU)";
-        } else if (low.contains("max170") || low.contains("max172") || low.contains("max173") || low.contains("bq27")
-                || low.contains("cw201") || low.contains("cw221") || low.contains("lc709") || low.contains("stc31")
-                || low.contains("sm560") || low.contains("s2mg") || low.contains("mtk-gauge")) {
+        } else if (AdbServer.hasAny(low, "max170,max172,max173,bq27,cw201,cw221,lc709,stc31,sm560,s2mg,mtk-gauge")) {
             role = "Fuel Gauge (Jauge)";
             key = "fg_" + comm;
             model = prettifyChipName(drvName, "fg");
-        } else if (low.contains("sc27xx-typec-pd") || low.contains("sc27xx-typec")) {
+        } else if (low.contains("sc27xx-typec")) {
             role = "Contrôleur USB-C / PD";
             key = "tcpc_sc27";
             model = "Unisoc " + scTag + " USB-C / PD";
-        } else if (low.contains("tcpc") || low.contains("fusb30") || low.contains("rt171") || low.contains("ptn51")
-                || low.contains("tusb32") || low.contains("husb31") || low.contains("wusb38")) {
+        } else if (AdbServer.hasAny(low, "tcpc,fusb30,rt171,ptn51,tusb32,husb31,wusb38")) {
             role = "Contrôleur USB-C / PD";
             key = "tcpc_" + comm;
             model = prettifyChipName(drvName, "tcpc");
-        } else if (low.contains("p941") || low.contains("p922") || low.contains("p938") || low.contains("stwlc")
-                || low.contains("cps40") || low.contains("nu16") || low.contains("mt572") || low.contains("s2miw")) {
+        } else if (AdbServer.hasAny(low, "p941,p922,p938,stwlc,cps40,nu16,mt572,s2miw")) {
             role = "Chargeur Sans-Fil (WLC)";
             key = "wlc_" + comm;
             model = prettifyChipName(drvName, "wireless");
@@ -2063,27 +1990,20 @@ public final class PowerCollector {
             key = "pmic_sc27";
             model = "Unisoc " + scTag + " PMIC";
         } else if (low.equals("s2mpg10") || low.equals("s2mpg12") || low.equals("s2mpg14")
-                || low.contains("s2mps") || low.contains("pm8550") || low.contains("pm8450")
-                || low.contains("pm8350") || low.contains("pmk8350") || low.contains("mt6359")
-                || low.contains("mt6363")) {
+                || AdbServer.hasAny(low, "s2mps,pm8550,pm8450,pm8350,pmk8350,mt6359,mt6363")) {
             role = "PMIC Principal";
             key = "pmic_" + comm;
             model = prettifyChipName(drvName, "");
-        } else if ((low.contains("cpudvfs") && low.contains("dcdc")) || low.contains("fan535")
-                || low.contains("syr82") || low.contains("syr83") || low.contains("s2mpg10-regulator")
-                || low.contains("s2mpg12-regulator") || low.contains("s2mpg14-regulator")
-                || low.contains("rpmh-regulator")) {
+        } else if ((low.contains("cpudvfs") && low.contains("dcdc"))
+                || AdbServer.hasAny(low, "fan535,syr82,syr83,s2mpg10-regulator,s2mpg12-regulator,s2mpg14-regulator,rpmh-regulator")) {
             role = "Régulateur CPU (Buck)";
             key = "dvfs_" + comm;
             if (low.contains("cpudvfs")) model = "Buck DC-DC CPU (DVFS)";
             else if (low.contains("s2mpg")) model = "Samsung " + drvName.substring(0, Math.min(7, drvName.length())).toUpperCase(Locale.US) + " Buck DVFS";
             else if (low.contains("rpmh")) model = "Qualcomm RPMh Buck DVFS";
             else model = prettifyChipName(drvName, "");
-        } else if (low.contains("ocp813") || low.contains("tps651") || low.contains("sm5109")
-                || low.contains("rt4801") || low.contains("ktz886") || low.contains("lm369") || low.contains("lm362")
-                || low.equals("s2mpg11") || low.equals("s2mpg13") || low.equals("s2mpg15")
-                || low.contains("s2dos05") || low.contains("oledb") || low.contains("wled")
-                || low.contains("max77826")) {
+        } else if (low.equals("s2mpg11") || low.equals("s2mpg13") || low.equals("s2mpg15")
+                || AdbServer.hasAny(low, "ocp813,tps651,sm5109,rt4801,ktz886,lm369,lm362,s2dos05,oledb,wled,max77826")) {
             role = "Convertisseur Boost (Écran)";
             key = "disp_" + comm;
             model = prettifyChipName(drvName, "");
@@ -2102,8 +2022,7 @@ public final class PowerCollector {
             key = "tcpc_ucsi";
             model = "Qualcomm UCSI USB-C / PD";
             comm = "Bus GLINK / SPMI";
-        } else if (low.contains("exynos-dsim") || low.contains("drmdsim") || low.contains("mdss-dsi")
-                || low.contains("msm-dsi") || low.contains("mtk_disp") || low.contains("sprd-dpu")) {
+        } else if (AdbServer.hasAny(low, "exynos-dsim,drmdsim,mdss-dsi,msm-dsi,mtk_disp,sprd-dpu")) {
             role = "Convertisseur Boost (Écran)";
             key = "disp_dsi";
             model = low.contains("exynos") || low.contains("drmdsim") ? "Contrôleur OLED MIPI-DSI" : "Contrôleur Écran MIPI-DSI";
@@ -2484,16 +2403,19 @@ public final class PowerCollector {
     }
 
     private static boolean isPumpPsy(String name) {
-        String k = name.toLowerCase(Locale.US);
-        for (String p : PUMP_KEYS) if (k.contains(p)) return true;
-        return false;
+        return AdbServer.hasAny(name.toLowerCase(Locale.US), PUMP_CSV);
     }
 
     private static String prettifyChipName(String raw, String psyName) {
         String low = raw.toLowerCase(Locale.US);
         if (low.contains("max77759") && psyName.contains("fg")) return "Maxim MAX77759 Fuel Gauge";
-        for (int i = 0; i < CHIP_TABLE.length; i += 2) {
-            if (low.contains(CHIP_TABLE[i])) return CHIP_TABLE[i + 1];
+        int p = 0, len = CHIP_CSV.length();
+        while (p < len) {
+            int bar = CHIP_CSV.indexOf('|', p);
+            int nl = CHIP_CSV.indexOf('\n', bar + 1);
+            if (nl < 0) nl = len;
+            if (low.contains(CHIP_CSV.substring(p, bar))) return CHIP_CSV.substring(bar + 1, nl);
+            p = nl + 1;
         }
         String up = raw.toUpperCase(Locale.US);
         if (low.contains("stwlc")) return "STMicro " + up + " (Qi)";

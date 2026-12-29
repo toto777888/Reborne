@@ -44,7 +44,7 @@ EOF
 "$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborn_font_arm64.s" -o "$BUILD/obj/reborn_font_arm64.o"
 "$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborn_ui_arm64.s" -o "$BUILD/obj/reborn_ui_arm64.o"
 "$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborn_ui_tab1_arm64.s" -o "$BUILD/obj/reborn_ui_tab1_arm64.o"
-"$NDK_BIN/ld.lld" -shared -nostdlib -Bsymbolic --gc-sections -s --hash-style=gnu \
+"$NDK_BIN/ld.lld" -shared -nostdlib -Bsymbolic --gc-sections --icf=all -s --hash-style=gnu \
     --version-script="$BUILD/exports.map" \
     -z max-page-size=16384 -z noexecstack \
     -soname libreborn.so \
@@ -79,15 +79,87 @@ java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 \
     --pg-conf "$ROOT/proguard-rules.pro" \
     --output "$BUILD/apk" @"$BUILD/classes.txt"
 
-echo "[5/6] Ultra-packing APK (0-extraction 16KB-aligned mmap .so + zero-gap entry order)..."
+echo "[5/6] Ultra-packing APK (0-extraction 16KB-aligned mmap .so + optimal page packing)..."
 unzip -q "$BUILD/base_opt.apk" -d "$BUILD/pkg"
 cp "$BUILD/apk/classes.dex" "$BUILD/pkg/"
 cp -r "$BUILD/apk/lib" "$BUILD/pkg/"
 (
     cd "$BUILD/pkg"
-    # Pack compressed entries FIRST, then stored resources.arsc & libreborn.so LAST for clean 16 KB page alignment
-    7z a -bd -tzip -mx=9 -mfb=258 -mpass=15 "$BUILD/unaligned.apk" AndroidManifest.xml classes.dex res >/dev/null
-    python3 -c 'import zipfile; z=zipfile.ZipFile("'"$BUILD/unaligned.apk"'","a"); z.write("resources.arsc",compress_type=zipfile.ZIP_STORED); z.write("lib/arm64-v8a/libreborn.so",compress_type=zipfile.ZIP_STORED); z.close()'
+    7z a -bd -tzip -mx=9 -mfb=258 -mpass=15 -mtc=off "$BUILD/comp.zip" AndroidManifest.xml classes.dex res >/dev/null
+    python3 - "$BUILD/comp.zip" "$BUILD/unaligned.apk" << 'PYEOF'
+import os, struct, sys, zipfile, zlib
+
+comp_path, out_path = sys.argv[1], sys.argv[2]
+entries = []  # (name, method, flags, crc, comp_sz, uncomp_sz, raw_bytes, align)
+
+with open(comp_path, "rb") as f:
+    raw = f.read()
+with zipfile.ZipFile(comp_path, "r") as z:
+    for info in z.infolist():
+        if info.is_dir():
+            continue
+        off = info.header_offset
+        nlen, elen = struct.unpack_from("<HH", raw, off + 26)
+        doff = off + 30 + nlen + elen
+        payload = raw[doff : doff + info.compress_size]
+        entries.append((info.filename, info.compress_type, info.flag_bits & ~0x8, info.CRC,
+                        info.compress_size, info.file_size, payload, 1))
+
+for stored_name, align in [("resources.arsc", 4)]:
+    data = open(stored_name, "rb").read()
+    entries.append((stored_name, 0, 0, zlib.crc32(data) & 0xffffffff, len(data), len(data), data, align))
+
+so_name = "lib/arm64-v8a/libreborn.so"
+so_data = open(so_name, "rb").read()
+so_entry = (so_name, 0, 0, zlib.crc32(so_data) & 0xffffffff, len(so_data), len(so_data), so_data, 16384)
+
+def sim_cost(mask):
+    pos = 0
+    for i, e in enumerate(entries):
+        if (mask >> i) & 1:
+            hdr = 30 + len(e[0])
+            pad = (- (pos + hdr)) % e[7] if e[7] > 1 else 0
+            pos += hdr + pad + e[4]
+    so_hdr = 30 + len(so_name)
+    so_pad = (- (pos + so_hdr)) % 16384
+    pos += so_hdr + so_pad + len(so_data)
+    for i, e in enumerate(entries):
+        if not ((mask >> i) & 1):
+            hdr = 30 + len(e[0])
+            pad = (- (pos + hdr)) % e[7] if e[7] > 1 else 0
+            pos += hdr + pad + e[4]
+    # apksigner v2 places Signing Block at next 4096-byte boundary (plus 4096 bytes for the block itself)
+    sig_cd_off = ((pos + 4095) // 4096) * 4096 + 4096
+    return (sig_cd_off, pos)
+
+n = len(entries)
+best_mask = (1 << n) - 1
+best_cost = sim_cost(best_mask)
+if n <= 16:
+    for m in range(1 << n):
+        c = sim_cost(m)
+        if c < best_cost:
+            best_cost, best_mask = c, m
+
+ordered = [entries[i] for i in range(n) if (best_mask >> i) & 1]
+ordered.append(so_entry)
+ordered.extend(entries[i] for i in range(n) if not ((best_mask >> i) & 1))
+
+with open(out_path, "wb") as out:
+    cd = bytearray()
+    for name, method, flags, crc, csz, usz, payload, _ in ordered:
+        nb = name.encode("utf-8")
+        off = out.tell()
+        out.write(struct.pack("<IHHHHHIIIHH", 0x04034b50, 20, flags, method, 0, 0x0021, crc, csz, usz, len(nb), 0))
+        out.write(nb)
+        out.write(payload)
+        cd.extend(struct.pack("<IHHHHHHIIIHHHHHII", 0x02014b50, 20, 20, flags, method, 0, 0x0021, crc, csz, usz,
+                              len(nb), 0, 0, 0, 0, 0, off))
+        cd.extend(nb)
+    cd_off = out.tell()
+    out.write(cd)
+    out.write(struct.pack("<IHHHHIIH", 0x06054b50, 0, 0, len(ordered), len(ordered), len(cd), cd_off, 0))
+PYEOF
 )
 
 "$BT/zipalign" -P 16 -f 4 "$BUILD/unaligned.apk" "$BUILD/aligned.apk"
@@ -106,6 +178,7 @@ fi
     --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false \
     --out "$ROOT/reborne.apk" "$BUILD/aligned.apk"
 "$BT/apksigner" verify "$ROOT/reborne.apk"
+"$BT/zipalign" -c -P 16 4 "$ROOT/reborne.apk"
 rm -f "$ROOT/reborne.apk.idsig"
 
 ls -lh "$ROOT/reborne.apk" "$BUILD/apk/classes.dex" "$BUILD/apk/lib/arm64-v8a/libreborn.so"

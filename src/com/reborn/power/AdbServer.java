@@ -308,36 +308,19 @@ public final class AdbServer {
         }
     }
 
+    static boolean hasAny(String s, String csv) {
+        int i = 0, len = csv.length();
+        while (i < len) {
+            int c = csv.indexOf(',', i);
+            if (c < 0) c = len;
+            if (c > i && s.contains(csv.substring(i, c))) return true;
+            i = c + 1;
+        }
+        return false;
+    }
+
     private static boolean isPowerDriverName(String low) {
-        return low.contains("chg") || low.contains("charg") || low.contains("fgu") || low.contains("fuel")
-                || low.contains("gauge") || low.contains("pmic") || low.contains("typec") || low.contains("tcpc")
-                || low.contains("afc") || low.contains("wlc") || low.contains("wireless") || low.contains("pump")
-                || low.contains("sgm415") || low.contains("bq25") || low.contains("bq24") || low.contains("bq27")
-                || low.contains("sy697") || low.contains("upm69") || low.contains("upm67") || low.contains("eta69")
-                || low.contains("fan540") || low.contains("rt94") || low.contains("rt975") || low.contains("rt171")
-                || low.contains("hl70") || low.contains("hl71") || low.contains("mp27") || low.contains("sc85")
-                || low.contains("sc898") || low.contains("ln800") || low.contains("nu21") || low.contains("nu16")
-                || low.contains("pca946") || low.contains("max77") || low.contains("max17") || low.contains("s2mu")
-                || low.contains("s2mp") || low.contains("s2mg") || low.contains("s2asl") || low.contains("s2miw")
-                || low.contains("sm57") || low.contains("sm54") || low.contains("sm56") || low.contains("smb1")
-                || low.contains("mt63") || low.contains("cw201") || low.contains("cw221") || low.contains("lc709")
-                || low.contains("fusb30") || low.contains("ptn51") || low.contains("tusb32") || low.contains("husb31")
-                || low.contains("wusb38") || low.contains("p941") || low.contains("p922") || low.contains("p938")
-                || low.contains("stwlc") || low.contains("cps40") || low.contains("sc27xx-reg")
-                || low.contains("sc27xx-pd") || low.contains("sc2730") || low.contains("cpudvfs")
-                || low.contains("ocp813") || low.contains("tps651") || low.contains("sm5109")
-                || low.contains("rt4801") || low.contains("ktz886") || low.contains("lm369")
-                || low.contains("lm362") || low.contains("fan535") || low.contains("syr82")
-                || low.contains("syr83") || low.contains("qcom_rpmh") || low.contains("rpmh-reg")
-                || low.contains("mt6359") || low.contains("mt6363") || low.contains("s2dos")
-                || low.contains("pm8550") || low.contains("pm8450") || low.contains("pm8350")
-                || low.contains("pmk8350") || low.contains("wled") || low.contains("oled")
-                || low.contains("max77826") || low.contains("exynos-dsim") || low.contains("drmdsim")
-                || low.contains("mdss-dsi") || low.contains("mtk_disp") || low.contains("sprd-dpu")
-                || low.contains("msm-dsi") || low.contains("ucsi") || low.equals("pmic_glink")
-                || low.equals("qti_battery_charger") || low.equals("qcom-spmi-gpio")
-                || low.equals("spmi-temp-alarm") || low.equals("bcl_pmic5") || low.equals("rtc-pm8xxx")
-                || low.equals("qcom-spmi-adc5") || low.contains("amoled");
+        return hasAny(low, "chg,charg,fgu,fuel,gauge,pmic,typec,tcpc,afc,wlc,wireless,pump,sgm415,bq25,bq24,bq27,sy697,upm69,upm67,eta69,fan540,rt94,rt975,rt171,hl70,hl71,mp27,sc85,sc898,ln800,nu21,nu16,pca946,max77,max17,s2mu,s2mp,s2mg,s2asl,s2miw,sm57,sm54,sm56,smb1,mt63,cw201,cw221,lc709,fusb30,ptn51,tusb32,husb31,wusb38,p941,p922,p938,stwlc,cps40,sc27xx-reg,sc27xx-pd,sc2730,cpudvfs,ocp813,tps651,sm5109,rt4801,ktz886,lm369,lm362,fan535,syr82,syr83,qcom_rpmh,rpmh-reg,s2dos,pm8550,pm8450,pm8350,pmk8350,wled,oled,exynos-dsim,drmdsim,mdss-dsi,mtk_disp,sprd-dpu,msm-dsi,ucsi,qti_battery_charger,qcom-spmi-gpio,spmi-temp-alarm,bcl_pmic5,rtc-pm8xxx,qcom-spmi-adc5,amoled");
     }
 
     private static String resolveDtChipFromPath(String path) {
@@ -376,23 +359,24 @@ public final class AdbServer {
         return "";
     }
 
+    static String pdCapCmd() {
+        return "for p in /sys/devices/platform/*/*/*/usb_power_delivery/pd* /sys/class/usb_power_delivery/pd*;do " +
+                "[ -d \"$p\" ]||continue;echo \"@PD_REV:$(cat \"$p/revision\" 2>/dev/null)\";" +
+                "for k in \"$p\"/source-capabilities/* \"$p\"/sink-capabilities/*;do " +
+                "[ -d \"$k\" ]||continue;echo \"@PD_CAP:${k##*/}|$(cat \"$k/voltage\" 2>/dev/null)|$(cat \"$k/maximum_current\" \"$k/operational_current\" 2>/dev/null|head -n1)\";done;done;" +
+                "echo \"@SOC:$(getprop ro.soc.manufacturer 2>/dev/null) $(getprop ro.soc.model 2>/dev/null) $(getprop ro.board.platform 2>/dev/null)\"";
+    }
+
+    static String learnedCapCmd() {
+        return "LC=$(dumpsys batterystats --charged 2>/dev/null|grep -m1 -E 'Last learned|Estimated battery capacity:'|sed -E 's/[^0-9]*([0-9]+).*/\\1/')&&[ -n \"$LC\" ]&&echo \"@BAT_LEARNED_MAH:$LC\"";
+    }
+
     private static String runDiscoverFull() {
         StringBuilder sb = new StringBuilder(2048);
         sb.append(runDiscoverFast());
         // Only query dumpsys batterystats --charged for learned capacity when sysfs charge_full is blocked by OEM SELinux!
         boolean needLearnedCap = !new File("/sys/class/power_supply/battery/charge_full").canRead();
-        String learnedCmd = needLearnedCap
-                ? "; LC=$(dumpsys batterystats --charged 2>/dev/null | grep -m1 -E 'Last learned battery capacity:|Estimated battery capacity:' | sed -E 's/[^0-9]*([0-9]+).*/\\1/'); [ -n \"$LC\" ] && echo \"@BAT_LEARNED_MAH:$LC\""
-                : "";
-        String pd = execShell(
-                "for p in /sys/devices/platform/*/*/*/usb_power_delivery/pd* /sys/class/usb_power_delivery/pd*; do " +
-                "  [ -d \"$p\" ] || continue; echo \"@PD_REV:$(cat \"$p/revision\" 2>/dev/null)\"; " +
-                "  for cap in \"$p\"/source-capabilities/* \"$p\"/sink-capabilities/*; do " +
-                "    [ -d \"$cap\" ] || continue; echo \"@PD_CAP:${cap##*/}|$(cat \"$cap/voltage\" 2>/dev/null)|$(cat \"$cap/maximum_current\" \"$cap/operational_current\" 2>/dev/null | head -n1)\"; " +
-                "  done; done; " +
-                "echo \"@SOC:$(getprop ro.soc.manufacturer 2>/dev/null) $(getprop ro.soc.model 2>/dev/null) $(getprop ro.board.platform 2>/dev/null)\"" +
-                learnedCmd);
-        sb.append(pd);
+        sb.append(execShell(pdCapCmd() + (needLearnedCap ? (";" + learnedCapCmd()) : "")));
         return sb.toString();
     }
 
@@ -533,45 +517,49 @@ public final class AdbServer {
         }
     }
 
-    private static String queryThermalHal() {
-        return execShell(
-                "dumpsys thermalservice 2>/dev/null|awk '" +
-                "/Current temperatures from HAL:/{s=1;buf=\"\";next}/Current cooling devices from HAL:/{s=2;buf=\"\";next}/Temperature static/{s=0;buf=\"\"}" +
-                "s==1{gsub(/\\r/,\"\");if(/Temperature\\{/){buf=$0}else if(buf!=\"\"){buf=buf $0}" +
-                "if(buf!=\"\" && buf~/}/){" +
-                "v=buf;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);f=v+0;" +
-                "t=buf;sub(/.*mType=/,\"\",t);sub(/,.*/,\"\",t);i=t+0;" +
-                "n=buf;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);gsub(/^[ \\t]+|[ \\t]+$/,\"\",n);l=tolower(n);" +
-                "q=buf;sub(/.*mStatus=/,\"\",q);sub(/}.*/,\"\",q);u=q+0;buf=\"\";" +
-                "if(f>-30&&f<140){" +
-                "if(i==0||l~/^cpu|cputop|cluster[0-9]|big|mid|little|soc-thm|ank[0-9]|prometheus/){if(!hc||f>tc){tc=f;hc=1}}" +
-                "else if(i==1||l~/gpu|g3d|kgsl/){if(!hg||f>tg){tg=f;hg=1}}" +
-                "else if(i==9||l~/tpu|npu/){if(!ht||f>tt){tt=f;ht=1}}" +
-                "else if(i==3||l~/skin|board-thm/){if(!hs||f>ts){ts=f;hs=1}}" +
-                "else if(l~/qi_therm|wlc|wireless/){tq=f;hq=1}" +
-                "else if(l~/usb_pwr_therm2|cp_|pca946|charge_pump/){tp=f;hp=1}" +
-                "else if(l~/usb_pwr_therm|chg|pmic|pm8|quiet_therm|usb-thm/){if(!hm||l~/chg|usb_pwr_therm$/){tm=f;hm=1}}" +
-                "else if(l~/disp_therm|display|panel/){td=f;hd=1}}" +
-                "if(u>=1&&u>bs){bs=u;hot=n\" \"sprintf(\"%.1f\",f)\"°C\"}}}" +
-                "s==2&&/mType=1,/{v=$0;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);n=$0;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);if(v+0>0)cl=cl?cl\",\"n\"=\"v:n\"=\"v}" +
-                "END{if(cl)print \"@THERM_COOL:\"cl;if(hot)print \"@THERM_HOT:\"hot;c=\"\";" +
-                "if(hc)c=c\"cpu=\"sprintf(\"%.1f\",tc)\",\";if(hg)c=c\"gpu=\"sprintf(\"%.1f\",tg)\",\";if(ht)c=c\"tpu=\"sprintf(\"%.1f\",tt)\",\";" +
-                "if(hm)c=c\"pmic=\"sprintf(\"%.1f\",tm)\",\";if(hp)c=c\"pump=\"sprintf(\"%.1f\",tp)\",\";if(hq)c=c\"qi=\"sprintf(\"%.1f\",tq)\",\";" +
-                "if(hs)c=c\"skin=\"sprintf(\"%.1f\",ts)\",\";if(hd)c=c\"disp=\"sprintf(\"%.1f\",td)\",\";if(c)print \"@THERM_CHIPS:\"c}'; " +
-                "DB=$(dumpsys display 2>/dev/null|grep -m1 'Display Brightness='|sed -E 's/.*Display Brightness=([0-9.]+).*/\\1/');[ -n \"$DB\" ]&&echo \"@BL_DISP:$DB\"");
+    static String thermCmd() {
+        return "dumpsys thermalservice 2>/dev/null|awk '" +
+            "/Current temperatures from HAL:/{s=1;buf=\"\";next}/Current cooling devices from HAL:/{s=2;buf=\"\";next}/Temperature static/{s=0;buf=\"\"}" +
+            "s==1{gsub(/\\r/,\"\");if(/Temperature\\{/){buf=$0}else if(buf!=\"\"){buf=buf $0}" +
+            "if(buf!=\"\" && buf~/}/){" +
+            "v=buf;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);f=v+0;" +
+            "t=buf;sub(/.*mType=/,\"\",t);sub(/,.*/,\"\",t);i=t+0;" +
+            "n=buf;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);gsub(/^[ \\t]+|[ \\t]+$/,\"\",n);l=tolower(n);" +
+            "q=buf;sub(/.*mStatus=/,\"\",q);sub(/}.*/,\"\",q);u=q+0;buf=\"\";" +
+            "if(f>-30&&f<140){" +
+            "if(i==0||l~/^cpu|cputop|cluster[0-9]|big|mid|little|soc-thm|ank[0-9]|prometheus/){if(!hc||f>tc){tc=f;hc=1}}" +
+            "else if(i==1||l~/gpu|g3d|kgsl/){if(!hg||f>tg){tg=f;hg=1}}" +
+            "else if(i==9||l~/tpu|npu/){if(!ht||f>tt){tt=f;ht=1}}" +
+            "else if(i==3||l~/skin|board-thm/){if(!hs||f>ts){ts=f;hs=1}}" +
+            "else if(l~/qi_therm|wlc|wireless/){tq=f;hq=1}" +
+            "else if(l~/usb_pwr_therm2|cp_|pca946|charge_pump/){tp=f;hp=1}" +
+            "else if(l~/usb_pwr_therm|chg|pmic|pm8|quiet_therm|usb-thm/){if(!hm||l~/chg|usb_pwr_therm$/){tm=f;hm=1}}" +
+            "else if(l~/disp_therm|display|panel/){td=f;hd=1}}" +
+            "if(u>=1&&u>bs){bs=u;hot=n\" \"sprintf(\"%.1f\",f)\"°C\"}}}" +
+            "s==2&&/mType=1,/{v=$0;sub(/.*mValue=/,\"\",v);sub(/,.*/,\"\",v);n=$0;sub(/.*mName=/,\"\",n);sub(/,.*/,\"\",n);if(v+0>0)cl=cl?cl\",\"n\"=\"v:n\"=\"v}" +
+            "END{if(cl)print \"@THERM_COOL:\"cl;if(hot)print \"@THERM_HOT:\"hot;c=\"\";" +
+            "if(hc)c=c\"cpu=\"sprintf(\"%.1f\",tc)\",\";if(hg)c=c\"gpu=\"sprintf(\"%.1f\",tg)\",\";if(ht)c=c\"tpu=\"sprintf(\"%.1f\",tt)\",\";" +
+            "if(hm)c=c\"pmic=\"sprintf(\"%.1f\",tm)\",\";if(hp)c=c\"pump=\"sprintf(\"%.1f\",tp)\",\";if(hq)c=c\"qi=\"sprintf(\"%.1f\",tq)\",\";" +
+            "if(hs)c=c\"skin=\"sprintf(\"%.1f\",ts)\",\";if(hd)c=c\"disp=\"sprintf(\"%.1f\",td)\",\";if(c)print \"@THERM_CHIPS:\"c}'; " +
+            "DB=$(dumpsys display 2>/dev/null|grep -m1 'Display Brightness='|sed -E 's/.*Display Brightness=([0-9.]+).*/\\1/');[ -n \"$DB\" ]&&echo \"@BL_DISP:$DB\"";
     }
 
-    static final String BSTATS_CMD =
-            "pm list packages -U 2>/dev/null;echo __BSTATS__;dumpsys batterystats --charged|awk '" +
+    private static String queryThermalHal() {
+        return execShell(thermCmd());
+    }
+
+    static String bstatsCmd() {
+        return "pm list packages -U 2>/dev/null;echo __BSTATS__;dumpsys batterystats --charged|awk '" +
             "/Estimated power use/{p=1}/All kernel wake|All partial wake|Per-PID/{p=0}" +
             "p&&/Capacity:|Global|^ {4,6}[a-zA-Z_]+:|UID |Uid |\\(on battery|\\(not on battery/{print}" +
             "/Total cpu time:/{for(i=1;i<=NF;i++){t=$i;sub(/^[us]=/,\"\",t);" +
             "if(t~/^[0-9]+d$/)s+=substr(t,1,length(t)-1)*86400;else if(t~/^[0-9]+h$/)s+=substr(t,1,length(t)-1)*3600;" +
             "else if(t~/^[0-9]+m$/)s+=substr(t,1,length(t)-1)*60;else if(t~/^[0-9]+s$/)s+=substr(t,1,length(t)-1);" +
             "else if(t~/^[0-9]+ms$/)s+=substr(t,1,length(t)-2)/1000}}END{if(s>0)printf \"@CPU_TIME_SEC:%.1f\\n\",s}'";
+    }
 
     private static String runBatteryStats() {
-        return execShell(BSTATS_CMD);
+        return execShell(bstatsCmd());
     }
 
     private static String readFirstLine(File f) {

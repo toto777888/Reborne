@@ -116,7 +116,8 @@ public final class ConsumptionAnalyzer {
         try {
             p = new ProcessBuilder(suBin).start();
             java.io.OutputStream os = p.getOutputStream();
-            os.write((AdbServer.BSTATS_CMD + "\nexit\n").getBytes(StandardCharsets.UTF_8));
+            os.write(AdbServer.bstatsCmd().getBytes(StandardCharsets.UTF_8));
+            os.write("\nexit\n".getBytes(StandardCharsets.UTF_8));
             os.flush();
             try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8), 8192)) {
                 String line;
@@ -132,7 +133,7 @@ public final class ConsumptionAnalyzer {
     }
 
     private Report fetchViaBatteryStats() {
-        ShizukuBridge.RemoteProc rp = ShizukuBridge.newProcess(new String[]{"sh", "-c", AdbServer.BSTATS_CMD});
+        ShizukuBridge.RemoteProc rp = ShizukuBridge.newProcess(new String[]{"sh", "-c", AdbServer.bstatsCmd()});
         if (rp == null) return null;
         StringBuilder sb = new StringBuilder(8192);
         try (BufferedReader br = new BufferedReader(new InputStreamReader(rp.stdout, StandardCharsets.UTF_8), 8192)) {

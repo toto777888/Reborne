@@ -5,7 +5,6 @@
 //   Java_com_reborn_power_NativeCore_nativeReadSysfsLong
 //   Java_com_reborn_power_NativeCore_nativeReadCpuLoadPct
 //   Java_com_reborn_power_NativeCore_nativePackHistory24
-//   Java_com_reborn_power_NativeCore_nativeComputeFlowPts
 //   Java_com_reborn_power_NativeCore_nativeComputeTelemetry
 
 .text
@@ -375,117 +374,6 @@ Java_com_reborn_power_NativeCore_nativePackHistory24:
     ldp     x29, x30, [sp], #48
     ret
 .size Java_com_reborn_power_NativeCore_nativePackHistory24, .-Java_com_reborn_power_NativeCore_nativePackHistory24
-
-// ============================================================================
-// 5. void nativeComputeFlowPts(float x1, float y1, float x2, float y2, float phase, int rev, int count, float[] outPts)
-// Hardware FP AArch64 Cubic Bezier particle coordinates scaled to dynamic count (1..6).
-// Args: x0=env, x1=cls, s0=x1, s1=y1, s2=x2, s3=y2, s4=phase, w2=rev, w3=count, x4=outPts
-// ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeComputeFlowPts
-.type Java_com_reborn_power_NativeCore_nativeComputeFlowPts, %function
-Java_com_reborn_power_NativeCore_nativeComputeFlowPts:
-    stp     x29, x30, [sp, #-112]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    stp     x21, x22, [sp, #32]
-    stp     d8, d9, [sp, #48]
-    stp     d10, d11, [sp, #64]
-    stp     d12, d13, [sp, #80]
-    stp     d14, d15, [sp, #96]
-    sub     sp, sp, #64                 // [sp+0..47]: float out[12]
-
-    cbz     x4, .Lflow_ret
-    cmp     w3, #1
-    blt     .Lflow_ret
-    cmp     w3, #6
-    mov     w10, #6
-    csel    w21, w10, w3, gt            // w21 = clamped count (1..6)
-    mov     x19, x0
-    mov     x20, x4
-
-    fmov    s16, #0.5
-    fadd    s5, s0, s2
-    fmul    s5, s5, s16                 // s5 = mx
-    fmov    s17, #1.0
-    fmov    s18, #3.0
-    scvtf   s19, w21
-    fdiv    s19, s17, s19               // s19 = 1.0f / count
-
-    mov     w4, #0                      // i = 0..count-1
-    mov     x5, sp
-.Lflow_loop:
-    cmp     w4, w21
-    bge     .Lflow_write
-    scvtf   s6, w4
-    fmadd   s6, s6, s19, s4             // t = phase + i/count
-    fcmp    s6, s17
-    blt     .Lflow_t_ok
-    fsub    s6, s6, s17
-.Lflow_t_ok:
-    cbz     w2, .Lflow_no_rev
-    tst     w2, #1
-    beq     .Lflow_no_rev
-    fsub    s6, s17, s6                 // t = 1 - t
-.Lflow_no_rev:
-    tst     w2, #2
-    beq     .Lflow_bezier
-    // Linear segment mode: px = x1 + (x2 - x1)*t, py = y1 + (y2 - y1)*t
-    fsub    s7, s2, s0
-    fmadd   s15, s7, s6, s0
-    str     s15, [x5], #4
-    fsub    s7, s3, s1
-    fmadd   s14, s7, s6, s1
-    str     s14, [x5], #4
-    add     w4, w4, #1
-    b       .Lflow_loop
-.Lflow_bezier:
-    fsub    s7, s17, s6                 // u = 1 - t
-    fmul    s8, s7, s7                  // u^2
-    fmul    s9, s6, s6                  // t^2
-    fmul    s10, s8, s7                 // u^3
-    fmul    s11, s9, s6                 // t^3
-    fmul    s12, s18, s8
-    fmul    s12, s12, s6                // 3*u^2*t
-    fmul    s13, s18, s7
-    fmul    s13, s13, s9                // 3*u*t^2
-
-    fadd    s14, s12, s13
-    fmul    s15, s10, s0
-    fmadd   s15, s14, s5, s15
-    fmadd   s15, s11, s2, s15
-    str     s15, [x5], #4
-
-    fadd    s14, s10, s12
-    fadd    s15, s13, s11
-    fmul    s14, s14, s1
-    fmadd   s14, s15, s3, s14
-    str     s14, [x5], #4
-
-    add     w4, w4, #1
-    b       .Lflow_loop
-
-.Lflow_write:
-    // SetFloatArrayRegion (offset 1704)
-    ldr     x9, [x19]
-    ldr     x9, [x9, #1704]
-    mov     x0, x19
-    mov     x1, x20
-    mov     w2, #0
-    lsl     w3, w21, #1                 // count * 2 floats
-    mov     x4, sp
-    blr     x9
-
-.Lflow_ret:
-    add     sp, sp, #64
-    ldp     d14, d15, [sp, #96]
-    ldp     d12, d13, [sp, #80]
-    ldp     d10, d11, [sp, #64]
-    ldp     d8, d9, [sp, #48]
-    ldp     x21, x22, [sp, #32]
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #112
-    ret
-.size Java_com_reborn_power_NativeCore_nativeComputeFlowPts, .-Java_com_reborn_power_NativeCore_nativeComputeFlowPts
 
 // ============================================================================
 // Helper: mul_div_1e9(x0=uV, x1=uA) -> x0 = rounded mW (signed)

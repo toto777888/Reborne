@@ -76,7 +76,6 @@ public final class NativeCore {
     public static native void nativePackHistory24(long[] fields13, byte[] out24);
     public static native int nativeQueryHistory(byte[] pathAscii, int winStartSec, int winEndSec, int maxBins, int[] outFlat);
     public static native int nativeEstimateSubsystems(int[] in18, int[] out11);
-    public static native void nativeComputeFlowPts(float x1, float y1, float x2, float y2, float phase, int flags, int count, float[] outPts);
     public static native int nativeComputeTelemetry(long[] in, long[] out);
 
     // Pure-ASM Native UI Engine (ANativeWindow RGBA_8888)

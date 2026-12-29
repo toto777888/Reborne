@@ -1,6 +1,6 @@
 # Reborne
 
-**Ultra-lightweight Android power telemetry & hardware routing monitor with a pure AArch64 Assembly native UI engine (~142 KB APK).**
+**Ultra-lightweight Android power telemetry & hardware routing monitor with a pure AArch64 Assembly native UI engine (~137 KB APK).**
 
 Reborne measures real-time charger input, battery output, system rail draw (`V_SYS`), conversion efficiency, per-IC temperatures, negotiated fast-charging protocols, and historical power consumption — with zero third-party libraries, zero Gradle bloat, zero Java Views, zero Skia, and zero EGL/OpenGL.
 
@@ -54,7 +54,7 @@ Reborne works on any Android 8.0+ device out of the box and automatically upgrad
 
 ## Architecture & Repository Layout
 
-Reborne renders its entire 1080p HD interface directly into an `ANativeWindow` (`RGBA_8888`) using handwritten AArch64 NEON/SDF assembly (`libreborn.so`, ~53 KB, 16 KB page-aligned for zero-extraction `mmap` on Android 15+).
+Reborne renders its entire 1080p HD interface directly into an `ANativeWindow` (`RGBA_8888`) using handwritten AArch64 NEON/SDF assembly (`libreborn.so`, ~52 KB, 16 KB page-aligned for zero-extraction `mmap` on Android 15+).
 
 ```text
 .

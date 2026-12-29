@@ -8,6 +8,9 @@
     public static int i(...);
     public static int w(...);
 }
+-assumenosideeffects class java.lang.Throwable {
+    public void printStackTrace(...);
+}
 
 # Manifest components
 -keep public class com.reborn.power.MainActivity
