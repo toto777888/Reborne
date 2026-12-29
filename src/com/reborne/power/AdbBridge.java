@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.os.Binder;
 import android.os.IBinder;
@@ -11,7 +11,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 public final class AdbBridge {
     public static final String ADB_COMMAND =
-            "adb shell 'CLASSPATH=$(pm path com.reborn.power | cut -d: -f2) setsid app_process / com.reborn.power.AdbServer </dev/null >/dev/null 2>&1 &'";
+            "adb shell 'CLASSPATH=$(pm path com.reborne.power | cut -d: -f2) setsid app_process / com.reborne.power.AdbServer </dev/null >/dev/null 2>&1 &'";
 
     private static volatile IBinder serverBinder;
     private static volatile int serverUid = -1;

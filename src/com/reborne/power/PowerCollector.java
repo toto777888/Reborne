@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.content.Context;
 import android.content.Intent;
@@ -27,7 +27,7 @@ import java.util.Map;
  * all physics/resistance/efficiency computations to the pure-Assembly NativeCore.
  */
 public final class PowerCollector {
-    private static final String MARKER = "__REBORN_END__";
+    private static final String MARKER = "__REBORNE_END__";
 
     private static String buildLoopScript() {
         return "h(){ head -n1 \"$1\" 2>/dev/null;};P=/sys/class/power_supply;" +

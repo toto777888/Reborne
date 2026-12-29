@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -18,8 +18,8 @@ import android.os.IBinder;
  * Optional ultra-lightweight Foreground Service showing live power metrics in the notification shade.
  */
 public final class MonitorService extends Service {
-    public static final String ACTION_STOP = "com.reborn.power.ACTION_STOP_NOTIF";
-    private static final String CHANNEL_ID = "reborn_live";
+    public static final String ACTION_STOP = "com.reborne.power.ACTION_STOP_NOTIF";
+    private static final String CHANNEL_ID = "reborne_live";
     private static final int NOTIF_ID = 7001;
     private static volatile boolean running = false;
 
@@ -63,7 +63,7 @@ public final class MonitorService extends Service {
             nm.createNotificationChannel(ch);
         }
         collector = new PowerCollector(this);
-        worker = new HandlerThread("reborn-notif", android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        worker = new HandlerThread("reborne-notif", android.os.Process.THREAD_PRIORITY_BACKGROUND);
         worker.start();
         handler = new Handler(worker.getLooper());
         try {
@@ -91,7 +91,7 @@ public final class MonitorService extends Service {
             long now = System.currentTimeMillis();
             if (now - lastCacheMs >= 6000L) {
                 lastCacheMs = now;
-                RebornPrefs.cacheSnapshot(MonitorService.this, s);
+                RebornePrefs.cacheSnapshot(MonitorService.this, s);
                 WidgetUpdater.updateAll(MonitorService.this, s);
             }
             String title, body;

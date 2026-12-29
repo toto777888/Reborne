@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -6,10 +6,10 @@ import android.content.SharedPreferences;
 /**
  * Compact SharedPreferences store for Reborne settings and single-string cached telemetry.
  */
-public final class RebornPrefs {
-    private static final String PREFS = "reborn_prefs";
+public final class RebornePrefs {
+    private static final String PREFS = "reborne_prefs";
 
-    private RebornPrefs() {}
+    private RebornePrefs() {}
 
     private static SharedPreferences sp(Context ctx) {
         return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);

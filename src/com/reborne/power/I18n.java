@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.content.Context;
 import java.util.Locale;
@@ -16,7 +16,7 @@ public final class I18n {
     private I18n() {}
 
     public static boolean sync(Context ctx) {
-        int mode = ctx != null ? RebornPrefs.getLangMode(ctx) : LANG_AUTO;
+        int mode = ctx != null ? RebornePrefs.getLangMode(ctx) : LANG_AUTO;
         boolean isEn;
         if (mode == LANG_FR) isEn = false;
         else if (mode == LANG_EN) isEn = true;

@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" width="1120" height="620" role="img" aria-label="Reborne Hardware Power Flow &amp; PCB Routing Schematic">
+  <defs>
+    <linearGradient id="sbg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#070B14"/>
+      <stop offset="100%" stop-color="#0B1120"/>
+    </linearGradient>
+    <filter id="orb" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3.5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- Card frame -->
+  <rect x="4" y="4" width="1112" height="612" rx="24" fill="url(#sbg)" stroke="#1E293B" stroke-width="2"/>
+
+  <!-- Card Header -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+    <text x="38" y="46" fill="#22D3EE" font-size="18" font-weight="800" letter-spacing="1.2">POWER FLOW &amp; PCB ROUTING</text>
+    <rect x="934" y="24" width="148" height="32" rx="16" fill="#10B981" fill-opacity="0.16" stroke="#10B981" stroke-opacity="0.7" stroke-width="1.4"/>
+    <text x="1008" y="45" fill="#10B981" font-size="13" font-weight="700" text-anchor="middle">DETAIL ON</text>
+  </g>
+
+  <!-- Wires & glowing energy orbs -->
+  <g fill="none" stroke-width="2.5" stroke-linecap="round">
+    <!-- USB-C -> Buck (Active Cyan) -->
+    <path d="M296,158 L296,204" stroke="#22D3EE"/>
+    <!-- USB-C -> 2:1 Pump (Active Violet PPS) -->
+    <path d="M296,178 L824,178 L824,204" stroke="#A855F7"/>
+    <!-- Qi standby dashed -->
+    <path d="M824,158 L824,178" stroke="#475569" stroke-dasharray="6 6"/>
+
+    <!-- Buck -> Main PMIC V_SYS (Amber) -->
+    <path d="M296,298 L296,350" stroke="#F59E0B"/>
+    <!-- 2:1 Pump -> Battery Direct (Violet) -->
+    <path d="M824,298 L824,350" stroke="#A855F7"/>
+    <!-- Buck -> BATT-FET (dashed bypass in PPS mode) -->
+    <path d="M296,324 L824,324" stroke="#475569" stroke-dasharray="6 6"/>
+
+    <!-- Main PMIC -> CPU Buck & Display Boost -->
+    <path d="M296,448 L296,490" stroke="#F59E0B"/>
+    <path d="M296,468 L824,468 L824,490" stroke="#22D3EE"/>
+
+    <!-- CPU Buck -> SoC -->
+    <path d="M296,558 L296,574 L560,574" stroke="#F59E0B"/>
+    <path d="M824,558 L824,574 L560,574" stroke="#22D3EE" opacity="0.5"/>
+  </g>
+
+  <!-- Glowing energy particles -->
+  <g filter="url(#orb)">
+    <circle cx="296" cy="180" r="4.5" fill="#22D3EE"/>
+    <circle cx="480" cy="178" r="4.5" fill="#A855F7"/>
+    <circle cx="670" cy="178" r="4.5" fill="#A855F7"/>
+    <circle cx="296" cy="324" r="4.5" fill="#F59E0B"/>
+    <circle cx="824" cy="324" r="4.5" fill="#A855F7"/>
+    <circle cx="296" cy="468" r="4.5" fill="#F59E0B"/>
+    <circle cx="560" cy="468" r="4.5" fill="#22D3EE"/>
+  </g>
+
+  <!-- ROW 1: USB-C & Qi Coil -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" text-anchor="middle">
+    <!-- USB-C -->
+    <rect x="64" y="72" width="464" height="86" rx="16" fill="#22D3EE" fill-opacity="0.09" stroke="#22D3EE" stroke-opacity="0.55" stroke-width="1.6"/>
+    <text x="296" y="96" fill="#22D3EE" font-size="13" font-weight="800" letter-spacing="0.8">USB-C PORT • MAX77759 TCPC (I2C)</text>
+    <text x="296" y="124" fill="#F8FAFC" font-size="22" font-weight="800">9.12 V • 2.48 A • 22.6 W</text>
+    <text x="296" y="146" fill="#94A3B8" font-size="13">USB PD 3.0 PPS • Cable+Charger 142 mΩ</text>
+
+    <!-- Qi Wireless -->
+    <rect x="592" y="72" width="464" height="86" rx="16" fill="#64748B" fill-opacity="0.08" stroke="#334155" stroke-width="1.4"/>
+    <text x="824" y="96" fill="#64748B" font-size="13" font-weight="800" letter-spacing="0.8">WIRELESS QI COIL • IDT P9221 (I2C)</text>
+    <text x="824" y="126" fill="#94A3B8" font-size="20" font-weight="700">STANDBY</text>
+    <text x="824" y="146" fill="#64748B" font-size="13">Qi EPP 15W Receiver • Idle</text>
+  </g>
+
+  <!-- ROW 2: NVDC Buck & 2:1 Direct Charge Pump -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" text-anchor="middle">
+    <!-- NVDC Buck -->
+    <rect x="64" y="204" width="464" height="94" rx="16" fill="#F59E0B" fill-opacity="0.09" stroke="#F59E0B" stroke-opacity="0.55" stroke-width="1.6"/>
+    <text x="296" y="228" fill="#F59E0B" font-size="13" font-weight="800" letter-spacing="0.8">PMIC BUCK (DC-DC) • V_SYS PATH</text>
+    <text x="296" y="254" fill="#F8FAFC" font-size="20" font-weight="800">η ~89.5% • ~−0.24 W</text>
+    <text x="296" y="280" fill="#94A3B8" font-size="13">MAX77759 Charger • 34.6°C • V_SYS Rail Only</text>
+
+    <!-- 2:1 Charge Pump -->
+    <rect x="592" y="204" width="464" height="94" rx="16" fill="#A855F7" fill-opacity="0.11" stroke="#A855F7" stroke-opacity="0.65" stroke-width="1.6"/>
+    <text x="824" y="228" fill="#C084FC" font-size="13" font-weight="800" letter-spacing="0.8">2:1 CHARGE PUMP (DIRECT PPS)</text>
+    <text x="824" y="254" fill="#F8FAFC" font-size="20" font-weight="800">η ~97.2% • ~−0.58 W</text>
+    <text x="824" y="280" fill="#94A3B8" font-size="13">NXP PCA9468 • 36.1°C • 2:1 Switched Capacitor</text>
+  </g>
+
+  <!-- BATT-FET Pill -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" text-anchor="middle">
+    <rect x="466" y="310" width="188" height="28" rx="14" fill="#0B1120" stroke="#F59E0B" stroke-width="1.5"/>
+    <text x="560" y="329" fill="#F59E0B" font-size="12" font-weight="800" letter-spacing="0.6">BATT-FET • ISOLATED</text>
+  </g>
+
+  <!-- ROW 3: Main PMIC (V_SYS) & Fuel Gauge Battery -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" text-anchor="middle">
+    <!-- Main PMIC -->
+    <rect x="64" y="350" width="464" height="98" rx="16" fill="#F59E0B" fill-opacity="0.09" stroke="#F59E0B" stroke-opacity="0.55" stroke-width="1.6"/>
+    <text x="296" y="373" fill="#F59E0B" font-size="13" font-weight="800" letter-spacing="0.8">MAIN PMIC (V_SYS) • S2MPG10</text>
+    <text x="296" y="405" fill="#F8FAFC" font-size="24" font-weight="800">~2.08 W</text>
+    <text x="296" y="432" fill="#CBD5E1" font-size="13">~4.32 V • ~481 mA • η ~88% • 35.1°C</text>
+
+    <!-- Battery / Fuel Gauge -->
+    <rect x="592" y="350" width="464" height="98" rx="16" fill="#10B981" fill-opacity="0.10" stroke="#10B981" stroke-opacity="0.65" stroke-width="1.6"/>
+    <text x="824" y="373" fill="#10B981" font-size="13" font-weight="800" letter-spacing="0.8">FUEL GAUGE • BATTERY (MAX172xx • 57 mΩ)</text>
+    <text x="824" y="405" fill="#F8FAFC" font-size="24" font-weight="800">+19.70 W</text>
+    <text x="824" y="432" fill="#CBD5E1" font-size="13">4.28 V • +4.60 A • 62% • 33.4°C</text>
+  </g>
+
+  <!-- ROW 4: CPU Buck DVFS & Display Boost -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" text-anchor="middle">
+    <!-- CPU Buck -->
+    <rect x="64" y="490" width="464" height="68" rx="14" fill="#F59E0B" fill-opacity="0.08" stroke="#F59E0B" stroke-opacity="0.5" stroke-width="1.4"/>
+    <text x="296" y="514" fill="#F59E0B" font-size="12" font-weight="800">CPU BUCK (DVFS) • RPMh / S2MPG Buck</text>
+    <text x="296" y="542" fill="#F8FAFC" font-size="18" font-weight="800">~485 mW • η ~91%  →  SoC CPU 34% • 1.82 GHz</text>
+
+    <!-- Display Boost -->
+    <rect x="592" y="490" width="464" height="68" rx="14" fill="#22D3EE" fill-opacity="0.08" stroke="#22D3EE" stroke-opacity="0.5" stroke-width="1.4"/>
+    <text x="824" y="514" fill="#22D3EE" font-size="12" font-weight="800">DISPLAY / AMOLED BOOST • PM8350B / S2DOS05</text>
+    <text x="824" y="542" fill="#F8FAFC" font-size="18" font-weight="800">~412 mW • Bri. 42%  •  GPU 18% • 52°C</text>
+  </g>
+
+  <!-- Routing footnote -->
+  <text x="560" y="600" fill="#94A3B8" font-family="ui-monospace, Menlo, monospace" font-size="13" text-anchor="middle">
+    Routing: USB-C → 2:1 Direct Charge Pump (PPS) → Battery  +  NVDC Buck → V_SYS Rail → CPU DVFS / Display Boost
+  </text>
+</svg>

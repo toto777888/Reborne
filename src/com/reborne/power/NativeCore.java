@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.view.Surface;
 import java.nio.charset.StandardCharsets;
@@ -15,7 +15,7 @@ public final class NativeCore {
 
     static {
         try {
-            System.loadLibrary("reborn");
+            System.loadLibrary("reborne");
             archId = nativeGetArchId();
             loaded = (archId > 0);
         } catch (Throwable t) {

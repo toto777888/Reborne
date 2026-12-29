@@ -1,11 +1,11 @@
 // Reborne Power Monitor — Pure AArch64 Assembly Native Core (arm64-v8a)
 // Zero libc dependencies, direct Linux syscalls (svc #0), hardware FP SIMD, 16KB page aligned.
 // Exports:
-//   Java_com_reborn_power_NativeCore_nativeGetArchId
-//   Java_com_reborn_power_NativeCore_nativeReadSysfsLong
-//   Java_com_reborn_power_NativeCore_nativeReadCpuLoadPct
-//   Java_com_reborn_power_NativeCore_nativePackHistory24
-//   Java_com_reborn_power_NativeCore_nativeComputeTelemetry
+//   Java_com_reborne_power_NativeCore_nativeGetArchId
+//   Java_com_reborne_power_NativeCore_nativeReadSysfsLong
+//   Java_com_reborne_power_NativeCore_nativeReadCpuLoadPct
+//   Java_com_reborne_power_NativeCore_nativePackHistory24
+//   Java_com_reborne_power_NativeCore_nativeComputeTelemetry
 
 .text
 .align 4
@@ -115,19 +115,19 @@
 // ============================================================================
 // 1. int nativeGetArchId() -> 1 (ARM64-ASM)
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeGetArchId
-.type Java_com_reborn_power_NativeCore_nativeGetArchId, %function
-Java_com_reborn_power_NativeCore_nativeGetArchId:
+.global Java_com_reborne_power_NativeCore_nativeGetArchId
+.type Java_com_reborne_power_NativeCore_nativeGetArchId, %function
+Java_com_reborne_power_NativeCore_nativeGetArchId:
     mov     w0, #1
     ret
-.size Java_com_reborn_power_NativeCore_nativeGetArchId, .-Java_com_reborn_power_NativeCore_nativeGetArchId
+.size Java_com_reborne_power_NativeCore_nativeGetArchId, .-Java_com_reborne_power_NativeCore_nativeGetArchId
 
 // ============================================================================
 // 2. long nativeReadSysfsLong(byte[] path)
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeReadSysfsLong
-.type Java_com_reborn_power_NativeCore_nativeReadSysfsLong, %function
-Java_com_reborn_power_NativeCore_nativeReadSysfsLong:
+.global Java_com_reborne_power_NativeCore_nativeReadSysfsLong
+.type Java_com_reborne_power_NativeCore_nativeReadSysfsLong, %function
+Java_com_reborne_power_NativeCore_nativeReadSysfsLong:
     stp     x29, x30, [sp, #-32]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -174,16 +174,16 @@ Java_com_reborn_power_NativeCore_nativeReadSysfsLong:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #32
     ret
-.size Java_com_reborn_power_NativeCore_nativeReadSysfsLong, .-Java_com_reborn_power_NativeCore_nativeReadSysfsLong
+.size Java_com_reborne_power_NativeCore_nativeReadSysfsLong, .-Java_com_reborne_power_NativeCore_nativeReadSysfsLong
 
 // ============================================================================
 // 3. int nativeReadCpuLoadPct(int coreCount, long[] maxFreqs)
 // Reads ALL CPU cores' scaling_cur_freq in ONE zero-alloc ASM loop via svc #0.
 // Returns dynamic frequency load (0..100), or -1 if unreadable.
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeReadCpuLoadPct
-.type Java_com_reborn_power_NativeCore_nativeReadCpuLoadPct, %function
-Java_com_reborn_power_NativeCore_nativeReadCpuLoadPct:
+.global Java_com_reborne_power_NativeCore_nativeReadCpuLoadPct
+.type Java_com_reborne_power_NativeCore_nativeReadCpuLoadPct, %function
+Java_com_reborne_power_NativeCore_nativeReadCpuLoadPct:
     stp     x29, x30, [sp, #-80]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -296,7 +296,7 @@ Java_com_reborn_power_NativeCore_nativeReadCpuLoadPct:
 .Lcpu_path_suffix:
     .asciz "/cpufreq/scaling_cur_freq"
 .align 4
-.size Java_com_reborn_power_NativeCore_nativeReadCpuLoadPct, .-Java_com_reborn_power_NativeCore_nativeReadCpuLoadPct
+.size Java_com_reborne_power_NativeCore_nativeReadCpuLoadPct, .-Java_com_reborne_power_NativeCore_nativeReadCpuLoadPct
 
 // ============================================================================
 // 4. void nativePackHistory24(long[] f13, byte[] out24)
@@ -304,9 +304,9 @@ Java_com_reborn_power_NativeCore_nativeReadCpuLoadPct:
 // f[0]=tsSec, f[1]=pInCenti, f[2]=pBatCenti, f[3]=pSysCenti, f[4]=pScr, f[5]=pCpu,
 // f[6]=pMod, f[7]=pWbt, f[8]=pOth, f[9]=soc, f[10]=tempHalf, f[11]=eff, f[12]=flags
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativePackHistory24
-.type Java_com_reborn_power_NativeCore_nativePackHistory24, %function
-Java_com_reborn_power_NativeCore_nativePackHistory24:
+.global Java_com_reborne_power_NativeCore_nativePackHistory24
+.type Java_com_reborne_power_NativeCore_nativePackHistory24, %function
+Java_com_reborne_power_NativeCore_nativePackHistory24:
     stp     x29, x30, [sp, #-48]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -373,7 +373,7 @@ Java_com_reborn_power_NativeCore_nativePackHistory24:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #48
     ret
-.size Java_com_reborn_power_NativeCore_nativePackHistory24, .-Java_com_reborn_power_NativeCore_nativePackHistory24
+.size Java_com_reborne_power_NativeCore_nativePackHistory24, .-Java_com_reborne_power_NativeCore_nativePackHistory24
 
 // ============================================================================
 // Helper: mul_div_1e9(x0=uV, x1=uA) -> x0 = rounded mW (signed)
@@ -396,9 +396,9 @@ Java_com_reborn_power_NativeCore_nativePackHistory24:
 // ============================================================================
 // 6. int nativeComputeTelemetry(long[] in16, long[] out12)
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeComputeTelemetry
-.type Java_com_reborn_power_NativeCore_nativeComputeTelemetry, %function
-Java_com_reborn_power_NativeCore_nativeComputeTelemetry:
+.global Java_com_reborne_power_NativeCore_nativeComputeTelemetry
+.type Java_com_reborne_power_NativeCore_nativeComputeTelemetry, %function
+Java_com_reborne_power_NativeCore_nativeComputeTelemetry:
     stp     x29, x30, [sp, #-80]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -697,7 +697,7 @@ Java_com_reborn_power_NativeCore_nativeComputeTelemetry:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #80
     ret
-.size Java_com_reborn_power_NativeCore_nativeComputeTelemetry, .-Java_com_reborn_power_NativeCore_nativeComputeTelemetry
+.size Java_com_reborne_power_NativeCore_nativeComputeTelemetry, .-Java_com_reborne_power_NativeCore_nativeComputeTelemetry
 
 // ============================================================================
 // 7. int nativeQueryHistory(byte[] path, int winStart, int winEnd, int maxBins, int[] outFlat)
@@ -705,9 +705,9 @@ Java_com_reborn_power_NativeCore_nativeComputeTelemetry:
 // Args: x0=env, x1=cls, x2=path, w3=winStart, w4=winEnd, w5=maxBins, x6=outFlat
 // Returns binCount (0..120), or -1 on error.
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeQueryHistory
-.type Java_com_reborn_power_NativeCore_nativeQueryHistory, %function
-Java_com_reborn_power_NativeCore_nativeQueryHistory:
+.global Java_com_reborne_power_NativeCore_nativeQueryHistory
+.type Java_com_reborne_power_NativeCore_nativeQueryHistory, %function
+Java_com_reborne_power_NativeCore_nativeQueryHistory:
     stp     x29, x30, [sp, #-96]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -1044,15 +1044,15 @@ Java_com_reborn_power_NativeCore_nativeQueryHistory:
     str     wzr, [sp, #380]             // cnt = 0
     add     w25, w25, #1
     ret
-.size Java_com_reborn_power_NativeCore_nativeQueryHistory, .-Java_com_reborn_power_NativeCore_nativeQueryHistory
+.size Java_com_reborne_power_NativeCore_nativeQueryHistory, .-Java_com_reborne_power_NativeCore_nativeQueryHistory
 
 // ============================================================================
 // 8. int nativeEstimateSubsystems(int[] in18, int[] out11)
 // Hardware FP AArch64 8-component live power model + OLED gamma (fsqrt) + self-calibration EMA.
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeEstimateSubsystems
-.type Java_com_reborn_power_NativeCore_nativeEstimateSubsystems, %function
-Java_com_reborn_power_NativeCore_nativeEstimateSubsystems:
+.global Java_com_reborne_power_NativeCore_nativeEstimateSubsystems
+.type Java_com_reborne_power_NativeCore_nativeEstimateSubsystems, %function
+Java_com_reborne_power_NativeCore_nativeEstimateSubsystems:
     stp     x29, x30, [sp, #-112]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -1421,6 +1421,6 @@ Java_com_reborn_power_NativeCore_nativeEstimateSubsystems:
 .Les_c4000:  .float 4000.0
 .Les_c4500:  .float 4500.0
 .Les_c12000: .float 12000.0
-.size Java_com_reborn_power_NativeCore_nativeEstimateSubsystems, .-Java_com_reborn_power_NativeCore_nativeEstimateSubsystems
+.size Java_com_reborne_power_NativeCore_nativeEstimateSubsystems, .-Java_com_reborne_power_NativeCore_nativeEstimateSubsystems
 
 .section .note.GNU-stack,"",%progbits

@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import java.util.ArrayList;
 import java.util.List;

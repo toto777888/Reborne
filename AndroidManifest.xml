@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.reborn.power"
+    package="com.reborne.power"
     android:versionCode="1"
     android:versionName="1.0.0">
 
@@ -25,7 +25,7 @@
         android:label="Reborne"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:theme="@style/RebornTheme"
+        android:theme="@style/ReborneTheme"
         android:allowBackup="false"
         android:extractNativeLibs="false">
 
@@ -69,7 +69,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.reborn.power.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.reborne.power.ACTION_WIDGET_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -82,7 +82,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.reborn.power.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.reborne.power.ACTION_WIDGET_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -90,8 +90,8 @@
         </receiver>
 
         <provider
-            android:name=".RebornShizukuProvider"
-            android:authorities="com.reborn.power.shizuku"
+            android:name=".ReborneShizukuProvider"
+            android:authorities="com.reborne.power.shizuku"
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false"

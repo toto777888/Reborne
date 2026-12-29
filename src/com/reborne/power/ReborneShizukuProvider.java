@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -14,7 +14,7 @@ import moe.shizuku.api.BinderContainer;
  *  - Accepts Shizuku's "sendBinder"
  *  - Accepts Reborne's standalone zero-Shizuku ADB daemon "sendAdbBinder"
  */
-public final class RebornShizukuProvider extends ContentProvider {
+public final class ReborneShizukuProvider extends ContentProvider {
     @Override
     public boolean onCreate() {
         return true;
@@ -36,7 +36,7 @@ public final class RebornShizukuProvider extends ContentProvider {
                 BinderContainer container = extras.getParcelable(ShizukuBridge.EXTRA_BINDER);
                 if (container != null && container.binder != null) {
                     Context ctx = getContext();
-                    String pkg = ctx != null ? ctx.getPackageName() : "com.reborn.power";
+                    String pkg = ctx != null ? ctx.getPackageName() : "com.reborne.power";
                     ShizukuBridge.onBinderReceived(container.binder, pkg);
                     return new Bundle();
                 }

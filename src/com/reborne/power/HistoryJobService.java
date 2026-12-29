@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
@@ -39,7 +39,7 @@ public final class HistoryJobService extends JobService {
                 try {
                     TelemetrySnapshot snap = pc.sample();
                     HistoryStore.get(HistoryJobService.this).flushNow();
-                    RebornPrefs.cacheSnapshot(HistoryJobService.this, snap);
+                    RebornePrefs.cacheSnapshot(HistoryJobService.this, snap);
                     WidgetUpdater.updateAll(HistoryJobService.this, snap);
                 } catch (Throwable ignored) {
                 } finally {

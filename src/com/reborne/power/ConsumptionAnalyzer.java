@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.app.AppOpsManager;
 import android.app.usage.UsageStats;
@@ -298,7 +298,7 @@ public final class ConsumptionAnalyzer {
             Collections.sort(sorted, (a, b) -> Long.compare(b.getValue(), a.getValue()));
 
             // Estimate mAh per app using calibrated average active system power (~base + 60% screen)
-            double avgActiveMw = RebornPrefs.getCalibBaseMw(appCtx) + RebornPrefs.getCalibScreenMw(appCtx) * 0.55;
+            double avgActiveMw = RebornePrefs.getCalibBaseMw(appCtx) + RebornePrefs.getCalibScreenMw(appCtx) * 0.55;
             double avgActiveMa = avgActiveMw / 3.9;
 
             PackageManager pm = appCtx.getPackageManager();

@@ -23,5 +23,6 @@ local.properties
 *.iml
 *.swp
 *~
+.~lock.*
 .DS_Store
 Thumbs.db

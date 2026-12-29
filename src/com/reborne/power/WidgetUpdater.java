@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
@@ -12,20 +12,20 @@ import android.widget.RemoteViews;
  * Updates both Reborne Home Screen Widgets (Mini 2x1 and Full 4x1) using live or cached telemetry.
  */
 public final class WidgetUpdater {
-    public static final String ACTION_WIDGET_REFRESH = "com.reborn.power.ACTION_WIDGET_REFRESH";
+    public static final String ACTION_WIDGET_REFRESH = "com.reborne.power.ACTION_WIDGET_REFRESH";
 
     private WidgetUpdater() {}
 
     public static void updateAll(Context ctx, TelemetrySnapshot snap) {
         I18n.sync(ctx);
         if (snap == null) {
-            snap = RebornPrefs.loadCachedSnapshotIfFresh(ctx, 15_000L);
+            snap = RebornePrefs.loadCachedSnapshotIfFresh(ctx, 15_000L);
             if (snap == null) {
                 PowerCollector pc = new PowerCollector(ctx);
                 try {
                     snap = pc.sample();
                     HistoryStore.get(ctx).flushNow();
-                    RebornPrefs.cacheSnapshot(ctx, snap);
+                    RebornePrefs.cacheSnapshot(ctx, snap);
                 } finally {
                     pc.close();
                 }
@@ -50,7 +50,7 @@ public final class WidgetUpdater {
     private static RemoteViews buildMini(Context ctx, TelemetrySnapshot s) {
         RemoteViews rv = new RemoteViews(ctx.getPackageName(), R.layout.widget_mini);
         rv.setInt(R.id.w_mini_root, "setBackgroundResource",
-                RebornPrefs.isAmoled(ctx) ? R.drawable.widget_bg_amoled : R.drawable.widget_bg);
+                RebornePrefs.isAmoled(ctx) ? R.drawable.widget_bg_amoled : R.drawable.widget_bg);
         rv.setTextViewText(R.id.w_mini_soc, s.socPercent + "%");
 
         if (s.plugged) {
@@ -81,7 +81,7 @@ public final class WidgetUpdater {
     private static RemoteViews buildFull(Context ctx, TelemetrySnapshot s) {
         RemoteViews rv = new RemoteViews(ctx.getPackageName(), R.layout.widget_full);
         rv.setInt(R.id.w_full_root, "setBackgroundResource",
-                RebornPrefs.isAmoled(ctx) ? R.drawable.widget_bg_amoled : R.drawable.widget_bg);
+                RebornePrefs.isAmoled(ctx) ? R.drawable.widget_bg_amoled : R.drawable.widget_bg);
 
         if (s.isThrottled && s.throttlePercent > 0) {
             rv.setTextViewText(R.id.w_full_proto, I18n.t("⚠ Bridé -", "⚠ Throttled -") + s.throttlePercent + "% • " + s.activeProtocol);

@@ -13,21 +13,21 @@
 }
 
 # Manifest components
--keep public class com.reborn.power.MainActivity
--keep public class com.reborn.power.MonitorService
--keep public class com.reborn.power.OverlayService
--keep public class com.reborn.power.HistoryJobService
--keep public class com.reborn.power.RebornShizukuProvider
--keep public class com.reborn.power.WidgetMiniProvider
--keep public class com.reborn.power.WidgetFullProvider
+-keep public class com.reborne.power.MainActivity
+-keep public class com.reborne.power.MonitorService
+-keep public class com.reborne.power.OverlayService
+-keep public class com.reborne.power.HistoryJobService
+-keep public class com.reborne.power.ReborneShizukuProvider
+-keep public class com.reborne.power.WidgetMiniProvider
+-keep public class com.reborne.power.WidgetFullProvider
 
 # Standalone ADB daemon entry point (invoked via app_process)
--keep public class com.reborn.power.AdbServer {
+-keep public class com.reborne.power.AdbServer {
     public static void main(java.lang.String[]);
 }
 
 # JNI native methods (bound by exact C/ASM symbol name)
--keep class com.reborn.power.NativeCore {
+-keep class com.reborne.power.NativeCore {
     public static native <methods>;
 }
 

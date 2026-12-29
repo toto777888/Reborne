@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.bluetooth.BluetoothAdapter;
 import android.content.Context;
@@ -52,7 +52,7 @@ public final class SubsystemEstimator {
     private int ppBtOnMa = 12, ppGpsOnMa = 65, ppAudioMa = 35;
     private double ppBatteryCapacityMah = 0.0;
 
-    // Self-calibrated parameters (persisted in RebornPrefs)
+    // Self-calibrated parameters (persisted in RebornePrefs)
     private int calBaseMw;
     private int calScreenMw;
     private int calCount;
@@ -84,9 +84,9 @@ public final class SubsystemEstimator {
         }
 
         loadPowerProfile();
-        calBaseMw = Math.round(RebornPrefs.getCalibBaseMw(appCtx));
-        calScreenMw = Math.round(RebornPrefs.getCalibScreenMw(appCtx));
-        calCount = RebornPrefs.getCalibCount(appCtx);
+        calBaseMw = Math.round(RebornePrefs.getCalibBaseMw(appCtx));
+        calScreenMw = Math.round(RebornePrefs.getCalibScreenMw(appCtx));
+        calCount = RebornePrefs.getCalibCount(appCtx);
     }
 
     private void loadPowerProfile() {
@@ -255,7 +255,7 @@ public final class SubsystemEstimator {
                 long now = System.currentTimeMillis();
                 if (now - lastCalSaveMs >= 15_000L) {
                     lastCalSaveMs = now;
-                    RebornPrefs.saveCalibration(appCtx, calBaseMw, calScreenMw, calCount);
+                    RebornePrefs.saveCalibration(appCtx, calBaseMw, calScreenMw, calCount);
                 }
             }
             b.calibrated = (calCount >= 3);

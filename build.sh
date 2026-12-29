@@ -40,19 +40,19 @@ cat > "$BUILD/exports.map" << 'EOF'
 };
 EOF
 
-"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborn_arm64.s" -o "$BUILD/obj/reborn_arm64.o"
-"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborn_font_arm64.s" -o "$BUILD/obj/reborn_font_arm64.o"
-"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborn_ui_arm64.s" -o "$BUILD/obj/reborn_ui_arm64.o"
-"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborn_ui_tab1_arm64.s" -o "$BUILD/obj/reborn_ui_tab1_arm64.o"
+"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborne_arm64.s" -o "$BUILD/obj/reborne_arm64.o"
+"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborne_font_arm64.s" -o "$BUILD/obj/reborne_font_arm64.o"
+"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborne_ui_arm64.s" -o "$BUILD/obj/reborne_ui_arm64.o"
+"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborne_ui_tab1_arm64.s" -o "$BUILD/obj/reborne_ui_tab1_arm64.o"
 "$NDK_BIN/ld.lld" -shared -nostdlib -Bsymbolic --gc-sections --icf=all -s --hash-style=gnu \
     --version-script="$BUILD/exports.map" \
     -z max-page-size=16384 -z noexecstack \
-    -soname libreborn.so \
-    "$BUILD/obj/reborn_arm64.o" "$BUILD/obj/reborn_font_arm64.o" \
-    "$BUILD/obj/reborn_ui_arm64.o" "$BUILD/obj/reborn_ui_tab1_arm64.o" \
+    -soname libreborne.so \
+    "$BUILD/obj/reborne_arm64.o" "$BUILD/obj/reborne_font_arm64.o" \
+    "$BUILD/obj/reborne_ui_arm64.o" "$BUILD/obj/reborne_ui_tab1_arm64.o" \
     -L"$NDK_LIB/aarch64-linux-android/26" -landroid \
-    -o "$BUILD/apk/lib/arm64-v8a/libreborn.so"
-"$NDK_BIN/llvm-objcopy" --remove-section=.comment "$BUILD/apk/lib/arm64-v8a/libreborn.so"
+    -o "$BUILD/apk/lib/arm64-v8a/libreborne.so"
+"$NDK_BIN/llvm-objcopy" --remove-section=.comment "$BUILD/apk/lib/arm64-v8a/libreborne.so"
 
 echo "[2/6] Compiling & optimizing resources with aapt2..."
 "$BT/aapt2" compile --dir "$ROOT/res" -o "$BUILD/res_flat/resources.zip"
@@ -109,7 +109,7 @@ for stored_name, align in [("resources.arsc", 4)]:
     data = open(stored_name, "rb").read()
     entries.append((stored_name, 0, 0, zlib.crc32(data) & 0xffffffff, len(data), len(data), data, align))
 
-so_name = "lib/arm64-v8a/libreborn.so"
+so_name = "lib/arm64-v8a/libreborne.so"
 so_data = open(so_name, "rb").read()
 so_entry = (so_name, 0, 0, zlib.crc32(so_data) & 0xffffffff, len(so_data), len(so_data), so_data, 16384)
 
@@ -165,9 +165,9 @@ PYEOF
 "$BT/zipalign" -P 16 -f 4 "$BUILD/unaligned.apk" "$BUILD/aligned.apk"
 
 echo "[6/6] Signing reborne.apk (APK Sig v2 only — API 26+)..."
-KEYSTORE="${KEYSTORE:-$ROOT/reborn-debug.keystore}"
-KEY_ALIAS="${KEY_ALIAS:-reborn}"
-KEYSTORE_PASS="${KEYSTORE_PASS:-reborn123}"
+KEYSTORE="${KEYSTORE:-$ROOT/reborne-debug.keystore}"
+KEY_ALIAS="${KEY_ALIAS:-reborne}"
+KEYSTORE_PASS="${KEYSTORE_PASS:-reborne123}"
 KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
 if [ ! -f "$KEYSTORE" ]; then
     keytool -genkeypair -v -keystore "$KEYSTORE" -storepass "$KEYSTORE_PASS" -keypass "$KEY_PASS" \
@@ -181,5 +181,5 @@ fi
 "$BT/zipalign" -c -P 16 4 "$ROOT/reborne.apk"
 rm -f "$ROOT/reborne.apk.idsig"
 
-ls -lh "$ROOT/reborne.apk" "$BUILD/apk/classes.dex" "$BUILD/apk/lib/arm64-v8a/libreborn.so"
+ls -lh "$ROOT/reborne.apk" "$BUILD/apk/classes.dex" "$BUILD/apk/lib/arm64-v8a/libreborne.so"
 echo "DONE: $ROOT/reborne.apk"

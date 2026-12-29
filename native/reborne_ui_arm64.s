@@ -768,9 +768,9 @@ ui_flow_bus:
 // JNI 1: void nativeUiSetSurface(Surface surface, int scrW, int scrH, int topPx, int botPx)
 // Configures logical 1080 x H RGBA_8888 hardware-scaled buffer!
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeUiSetSurface
-.type Java_com_reborn_power_NativeCore_nativeUiSetSurface, %function
-Java_com_reborn_power_NativeCore_nativeUiSetSurface:
+.global Java_com_reborne_power_NativeCore_nativeUiSetSurface
+.type Java_com_reborne_power_NativeCore_nativeUiSetSurface, %function
+Java_com_reborne_power_NativeCore_nativeUiSetSurface:
     stp     x29, x30, [sp, #-64]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -885,14 +885,14 @@ Java_com_reborn_power_NativeCore_nativeUiSetSurface:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #64
     ret
-.size Java_com_reborn_power_NativeCore_nativeUiSetSurface, .-Java_com_reborn_power_NativeCore_nativeUiSetSurface
+.size Java_com_reborne_power_NativeCore_nativeUiSetSurface, .-Java_com_reborne_power_NativeCore_nativeUiSetSurface
 
 // ============================================================================
 // JNI 2: void nativeUiSetPrefs(int flags, int overlayAlpha, int pollMs)
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeUiSetPrefs
-.type Java_com_reborn_power_NativeCore_nativeUiSetPrefs, %function
-Java_com_reborn_power_NativeCore_nativeUiSetPrefs:
+.global Java_com_reborne_power_NativeCore_nativeUiSetPrefs
+.type Java_com_reborne_power_NativeCore_nativeUiSetPrefs, %function
+Java_com_reborne_power_NativeCore_nativeUiSetPrefs:
     adrp    x9, g_prefs_flags
     str     w2, [x9, :lo12:g_prefs_flags]
     adrp    x9, g_ov_alpha
@@ -900,14 +900,14 @@ Java_com_reborn_power_NativeCore_nativeUiSetPrefs:
     adrp    x9, g_poll_ms
     str     w4, [x9, :lo12:g_poll_ms]
     ret
-.size Java_com_reborn_power_NativeCore_nativeUiSetPrefs, .-Java_com_reborn_power_NativeCore_nativeUiSetPrefs
+.size Java_com_reborne_power_NativeCore_nativeUiSetPrefs, .-Java_com_reborne_power_NativeCore_nativeUiSetPrefs
 
 // ============================================================================
 // JNI 3: void nativeUiUpdateTelemetry(long[] tel48, byte[] strPack)
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeUiUpdateTelemetry
-.type Java_com_reborn_power_NativeCore_nativeUiUpdateTelemetry, %function
-Java_com_reborn_power_NativeCore_nativeUiUpdateTelemetry:
+.global Java_com_reborne_power_NativeCore_nativeUiUpdateTelemetry
+.type Java_com_reborne_power_NativeCore_nativeUiUpdateTelemetry, %function
+Java_com_reborne_power_NativeCore_nativeUiUpdateTelemetry:
     stp     x29, x30, [sp, #-48]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -1019,14 +1019,14 @@ Java_com_reborn_power_NativeCore_nativeUiUpdateTelemetry:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #48
     ret
-.size Java_com_reborn_power_NativeCore_nativeUiUpdateTelemetry, .-Java_com_reborn_power_NativeCore_nativeUiUpdateTelemetry
+.size Java_com_reborne_power_NativeCore_nativeUiUpdateTelemetry, .-Java_com_reborne_power_NativeCore_nativeUiUpdateTelemetry
 
 // ============================================================================
 // JNI 4: void nativeUiUpdateHistory(int winStart, int winEnd, int count, int bytes, int rangeIdx, int mode, int[] flat)
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeUiUpdateHistory
-.type Java_com_reborn_power_NativeCore_nativeUiUpdateHistory, %function
-Java_com_reborn_power_NativeCore_nativeUiUpdateHistory:
+.global Java_com_reborne_power_NativeCore_nativeUiUpdateHistory
+.type Java_com_reborne_power_NativeCore_nativeUiUpdateHistory, %function
+Java_com_reborne_power_NativeCore_nativeUiUpdateHistory:
     stp     x29, x30, [sp, #-32]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -1067,14 +1067,14 @@ Java_com_reborn_power_NativeCore_nativeUiUpdateHistory:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #32
     ret
-.size Java_com_reborn_power_NativeCore_nativeUiUpdateHistory, .-Java_com_reborn_power_NativeCore_nativeUiUpdateHistory
+.size Java_com_reborne_power_NativeCore_nativeUiUpdateHistory, .-Java_com_reborne_power_NativeCore_nativeUiUpdateHistory
 
 // ============================================================================
 // JNI 5: void nativeUiUpdateConso(int flags, int totalDeciMah, int subCnt, int appCnt, int[] vals, byte[] labels)
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeUiUpdateConso
-.type Java_com_reborn_power_NativeCore_nativeUiUpdateConso, %function
-Java_com_reborn_power_NativeCore_nativeUiUpdateConso:
+.global Java_com_reborne_power_NativeCore_nativeUiUpdateConso
+.type Java_com_reborne_power_NativeCore_nativeUiUpdateConso, %function
+Java_com_reborne_power_NativeCore_nativeUiUpdateConso:
     stp     x29, x30, [sp, #-48]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -1173,15 +1173,15 @@ Java_com_reborn_power_NativeCore_nativeUiUpdateConso:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #48
     ret
-.size Java_com_reborn_power_NativeCore_nativeUiUpdateConso, .-Java_com_reborn_power_NativeCore_nativeUiUpdateConso
+.size Java_com_reborne_power_NativeCore_nativeUiUpdateConso, .-Java_com_reborne_power_NativeCore_nativeUiUpdateConso
 
 // ============================================================================
 // JNI 6: int nativeUiTouch(int action, int rawX, int rawY)
 // Pure ASM 1080p HD scroll, settings opacity slider drag & hit-box dispatch!
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeUiTouch
-.type Java_com_reborn_power_NativeCore_nativeUiTouch, %function
-Java_com_reborn_power_NativeCore_nativeUiTouch:
+.global Java_com_reborne_power_NativeCore_nativeUiTouch
+.type Java_com_reborne_power_NativeCore_nativeUiTouch, %function
+Java_com_reborne_power_NativeCore_nativeUiTouch:
     adrp    x9, g_scr_w
     ldr     w9, [x9, :lo12:g_scr_w]
     cmp     w9, #10
@@ -1414,16 +1414,16 @@ Java_com_reborn_power_NativeCore_nativeUiTouch:
     cmp     w0, #100
     beq     .Ltc_hit_lp
     ret
-.size Java_com_reborn_power_NativeCore_nativeUiTouch, .-Java_com_reborn_power_NativeCore_nativeUiTouch
+.size Java_com_reborne_power_NativeCore_nativeUiTouch, .-Java_com_reborne_power_NativeCore_nativeUiTouch
 
 // ============================================================================
 // JNI 6b: int nativeUiTickFling()
 // Advances smooth scroll inertia one VSync step with 0.92 exponential friction.
 // Returns 1 while still flinging, 0 once settled (0 FPS idle!).
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeUiTickFling
-.type Java_com_reborn_power_NativeCore_nativeUiTickFling, %function
-Java_com_reborn_power_NativeCore_nativeUiTickFling:
+.global Java_com_reborne_power_NativeCore_nativeUiTickFling
+.type Java_com_reborne_power_NativeCore_nativeUiTickFling, %function
+Java_com_reborne_power_NativeCore_nativeUiTickFling:
     adrp    x9, g_vel_y
     ldr     w10, [x9, :lo12:g_vel_y]
     cbz     w10, .Ltf_stop
@@ -1474,15 +1474,15 @@ Java_com_reborn_power_NativeCore_nativeUiTickFling:
     str     wzr, [x9, :lo12:g_vel_y]
     mov     w0, #0
     ret
-.size Java_com_reborn_power_NativeCore_nativeUiTickFling, .-Java_com_reborn_power_NativeCore_nativeUiTickFling
+.size Java_com_reborne_power_NativeCore_nativeUiTickFling, .-Java_com_reborne_power_NativeCore_nativeUiTickFling
 
 // ============================================================================
 // JNI 7: void nativeUiRender(int phaseMilli)
 // Full HD Pure-ASM Frame Render!
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeUiRender
-.type Java_com_reborn_power_NativeCore_nativeUiRender, %function
-Java_com_reborn_power_NativeCore_nativeUiRender:
+.global Java_com_reborne_power_NativeCore_nativeUiRender
+.type Java_com_reborne_power_NativeCore_nativeUiRender, %function
+Java_com_reborne_power_NativeCore_nativeUiRender:
     stp     x29, x30, [sp, #-144]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -1876,7 +1876,7 @@ Java_com_reborn_power_NativeCore_nativeUiRender:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #144
     ret
-.size Java_com_reborn_power_NativeCore_nativeUiRender, .-Java_com_reborn_power_NativeCore_nativeUiRender
+.size Java_com_reborne_power_NativeCore_nativeUiRender, .-Java_com_reborne_power_NativeCore_nativeUiRender
 
 // ============================================================================
 // render_tab0(x19=ctx, w0=startY) — Exact Original Design Tab 0 (Charge & Flux)

@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -20,7 +20,7 @@ public final class FontAtlas {
     private static final int MAX_ATLAS_BYTES = 1024 * 1024; // 1 MB .bss cap
     private static final int CELL = 96;
 
-    // Indices 95..127 (must match .Lutf8_tbl in reborn_font_arm64.s)
+    // Indices 95..127 (must match .Lutf8_tbl in reborne_font_arm64.s)
     private static final char[] EXTRA_CHARS = {
         '\u00E9', '\u00E8', '\u00EA', '\u00EB', '\u00E0', '\u00E2', '\u00E7', // 95..101: é è ê ë à â ç
         '\u00F9', '\u00FB', '\u00F4', '\u00EE', '\u00EF',                     // 102..106: ù û ô î ï

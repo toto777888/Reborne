@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.content.Context;
 import android.content.Intent;
@@ -184,7 +184,7 @@ public final class ShizukuBridge {
                 return;
             }
         } catch (Throwable t) {
-            android.util.Log.w("RebornShizuku", "attachV13 failed: " + t);
+            android.util.Log.w("ReborneShizuku", "attachV13 failed: " + t);
         } finally {
             reply.recycle();
             data.recycle();
@@ -199,7 +199,7 @@ public final class ShizukuBridge {
             binder.transact(TX_ATTACH_APP_V12, data, reply, 0);
             reply.readException();
         } catch (Throwable t) {
-            android.util.Log.w("RebornShizuku", "attachV12 failed: " + t);
+            android.util.Log.w("ReborneShizuku", "attachV12 failed: " + t);
         } finally {
             reply.recycle();
             data.recycle();
@@ -216,7 +216,7 @@ public final class ShizukuBridge {
                 return reply.readInt();
             }
         } catch (Throwable t) {
-            android.util.Log.w("RebornShizuku", "queryPfd(" + txCode + ") failed: " + t);
+            android.util.Log.w("ReborneShizuku", "queryPfd(" + txCode + ") failed: " + t);
         } finally {
             reply.recycle();
             data.recycle();
@@ -236,7 +236,7 @@ public final class ShizukuBridge {
                 return reply.readInt() != 0;
             }
         } catch (Throwable t) {
-            android.util.Log.w("RebornShizuku", "checkSelfPerm failed: " + t);
+            android.util.Log.w("ReborneShizuku", "checkSelfPerm failed: " + t);
         } finally {
             reply.recycle();
             data.recycle();
@@ -255,7 +255,7 @@ public final class ShizukuBridge {
             b.transact(TX_REQUEST_PERMISSION, data, reply, 0);
             reply.readException();
         } catch (Throwable t) {
-            android.util.Log.w("RebornShizuku", "requestPerm failed: " + t);
+            android.util.Log.w("ReborneShizuku", "requestPerm failed: " + t);
         } finally {
             reply.recycle();
             data.recycle();
@@ -331,7 +331,7 @@ public final class ShizukuBridge {
                     new ParcelFileDescriptor.AutoCloseInputStream(inFd),
                     new ParcelFileDescriptor.AutoCloseOutputStream(outFd));
         } catch (Throwable t) {
-            android.util.Log.w("RebornShizuku", "newProcess failed: " + t);
+            android.util.Log.w("ReborneShizuku", "newProcess failed: " + t);
             return null;
         } finally {
             reply.recycle();
@@ -351,7 +351,7 @@ public final class ShizukuBridge {
                 }
             }
         } catch (Throwable t) {
-            android.util.Log.w("RebornShizuku", "queryPfd(" + txCode + ") failed: " + t);
+            android.util.Log.w("ReborneShizuku", "queryPfd(" + txCode + ") failed: " + t);
         } finally {
             reply.recycle();
             data.recycle();

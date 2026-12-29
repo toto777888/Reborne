@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
@@ -6,9 +6,9 @@ import android.content.Context;
 import android.content.Intent;
 
 /**
- * Full 4x2 Home Screen Widget ("Reborn Dashboard").
+ * Compact 2x1 Home Screen Widget ("Reborne Mini").
  */
-public final class WidgetFullProvider extends AppWidgetProvider {
+public final class WidgetMiniProvider extends AppWidgetProvider {
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
         WidgetUpdater.updateAll(context, null);
@@ -21,7 +21,7 @@ public final class WidgetFullProvider extends AppWidgetProvider {
             PowerCollector pc = new PowerCollector(context);
             try {
                 TelemetrySnapshot s = pc.sample();
-                RebornPrefs.cacheSnapshot(context, s);
+                RebornePrefs.cacheSnapshot(context, s);
                 WidgetUpdater.updateAll(context, s);
             } finally {
                 pc.close();

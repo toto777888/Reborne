@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.content.AttributionSource;
 import android.os.Binder;
@@ -23,7 +23,7 @@ import moe.shizuku.api.BinderContainer;
 /**
  * Standalone zero-Shizuku ADB privileged daemon (UID 2000 / shell).
  * Launched via:
- *   adb shell 'CLASSPATH=$(pm path com.reborn.power | cut -d: -f2) setsid app_process / com.reborn.power.AdbServer </dev/null >/dev/null 2>&1 &'
+ *   adb shell 'CLASSPATH=$(pm path com.reborne.power | cut -d: -f2) setsid app_process / com.reborne.power.AdbServer </dev/null >/dev/null 2>&1 &'
  *
  * Improvements for rock-solid persistence & instant startup:
  * - Singleton PID file (/data/local/tmp/reborne_adb.pid) cleanly replaces any older daemon instance.
@@ -32,15 +32,15 @@ import moe.shizuku.api.BinderContainer;
  * - Actively verifies clientToken.pingBinder() so app restarts / updates reconnect in <1 s automatically.
  */
 public final class AdbServer {
-    public static final String DESC = "com.reborn.power.IAdbServer";
+    public static final String DESC = "com.reborne.power.IAdbServer";
     public static final String METHOD_SEND_ADB = "sendAdbBinder";
-    public static final String EXTRA_CLIENT_TOKEN = "reborn_client_token";
+    public static final String EXTRA_CLIENT_TOKEN = "reborne_client_token";
     public static final int TX_PING = 1;
     public static final int TX_DISCOVER = 2;
     public static final int TX_READ_LIVE = 3;
     public static final int TX_BATTERYSTATS = 4;
 
-    private static final String AUTHORITY = "com.reborn.power.shizuku";
+    private static final String AUTHORITY = "com.reborne.power.shizuku";
     private static final String PID_FILE = "/data/local/tmp/reborne_adb.pid";
 
     private static volatile boolean clientAlive = false;

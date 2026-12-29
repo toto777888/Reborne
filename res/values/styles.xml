@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="RebornTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+    <style name="ReborneTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:colorPrimaryDark">#070B13</item>
         <item name="android:navigationBarColor">#070B13</item>

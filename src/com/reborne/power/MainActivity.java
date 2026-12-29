@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.Manifest;
 import android.app.Activity;
@@ -60,13 +60,13 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        amoled = RebornPrefs.isAmoled(this);
-        flowDetailed = RebornPrefs.isFlowDetailed(this);
-        flowFullHw = RebornPrefs.isFlowFullHw(this);
-        langMode = RebornPrefs.getLangMode(this);
+        amoled = RebornePrefs.isAmoled(this);
+        flowDetailed = RebornePrefs.isFlowDetailed(this);
+        flowFullHw = RebornePrefs.isFlowFullHw(this);
+        langMode = RebornePrefs.getLangMode(this);
         I18n.sync(this);
-        overlayAlpha = RebornPrefs.getOverlayAlpha(this);
-        cachedPollMs = RebornPrefs.getPollIntervalMs(this);
+        overlayAlpha = RebornePrefs.getOverlayAlpha(this);
+        cachedPollMs = RebornePrefs.getPollIntervalMs(this);
         mainH = new Handler(Looper.getMainLooper());
         applyBarColors();
 
@@ -98,7 +98,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         pollThread.start();
         pollH = new Handler(pollThread.getLooper());
 
-        TelemetrySnapshot cached = RebornPrefs.loadCachedSnapshotIfFresh(this, 600_000L);
+        TelemetrySnapshot cached = RebornePrefs.loadCachedSnapshotIfFresh(this, 600_000L);
         if (cached != null) { lastSnap = cached; pushTelemetry(cached); }
         pushPrefs();
 
@@ -264,7 +264,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private void handleUiAction(int act) {
         if (act >= 1020 && act <= 1100) {
             overlayAlpha = act - 1000;
-            RebornPrefs.setOverlayAlpha(this, overlayAlpha);
+            RebornePrefs.setOverlayAlpha(this, overlayAlpha);
             if (OverlayService.isRunning()) {
                 startService(new Intent(this, OverlayService.class).setAction(OverlayService.ACTION_REFRESH_THEME));
             }
@@ -276,7 +276,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
             case 2: case 18: toggleNotif(); break;
             case 4:
                 flowDetailed = !flowDetailed;
-                RebornPrefs.setFlowDetailed(this, flowDetailed);
+                RebornePrefs.setFlowDetailed(this, flowDetailed);
                 pushPrefs();
                 requestRender();
                 break;
@@ -302,7 +302,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 break;
             case 16:
                 amoled = !amoled;
-                RebornPrefs.setAmoled(this, amoled);
+                RebornePrefs.setAmoled(this, amoled);
                 applyBarColors();
                 pushPrefs();
                 requestRender();
@@ -311,14 +311,14 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 break;
             case 17:
                 if (OverlayService.isRunning()) {
-                    RebornPrefs.setOverlayEnabled(this, false);
+                    RebornePrefs.setOverlayEnabled(this, false);
                     stopService(new Intent(this, OverlayService.class));
                 } else reqOverlay();
                 mainH.postDelayed(new Runnable() { @Override public void run() { pushPrefs(); requestRender(); } }, 200);
                 break;
             case 19: case 20: case 21:
                 cachedPollMs = (act == 19) ? 500L : (act == 20 ? 1000L : 2000L);
-                RebornPrefs.setPollIntervalMs(this, cachedPollMs);
+                RebornePrefs.setPollIntervalMs(this, cachedPollMs);
                 pushPrefs(); requestRender();
                 break;
             case 22:
@@ -342,17 +342,17 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 break;
             case 29:
                 flowFullHw = !flowFullHw;
-                RebornPrefs.setFlowFullHw(this, flowFullHw);
+                RebornePrefs.setFlowFullHw(this, flowFullHw);
                 if (flowFullHw && !flowDetailed) {
                     flowDetailed = true;
-                    RebornPrefs.setFlowDetailed(this, true);
+                    RebornePrefs.setFlowDetailed(this, true);
                 }
                 pushPrefs();
                 requestRender();
                 break;
             case 30: case 31: case 32:
                 langMode = act - 30;
-                RebornPrefs.setLangMode(this, langMode);
+                RebornePrefs.setLangMode(this, langMode);
                 I18n.sync(this);
                 pushPrefs();
                 if (lastSnap != null) pushTelemetry(lastSnap);
@@ -402,7 +402,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         pollGen++;
         if (pollH != null) pollH.removeCallbacksAndMessages(null);
         if (renderH != null) renderH.removeCallbacks(animTick);
-        if (lastSnap != null) RebornPrefs.cacheSnapshot(this, lastSnap);
+        if (lastSnap != null) RebornePrefs.cacheSnapshot(this, lastSnap);
         HistoryStore.get(this).flushNow();
         super.onPause();
     }
@@ -439,7 +439,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         long now = System.currentTimeMillis();
         if (now - lastWidgetMs >= 5000L) {
             lastWidgetMs = now;
-            RebornPrefs.cacheSnapshot(this, s);
+            RebornePrefs.cacheSnapshot(this, s);
             WidgetUpdater.updateAll(this, s);
         }
         if (activeTab == 1 && now - lastHistMs >= 5000L) {

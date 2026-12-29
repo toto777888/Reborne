@@ -1,4 +1,4 @@
-package com.reborn.power;
+package com.reborne.power;
 
 import android.content.Context;
 
@@ -37,7 +37,7 @@ public final class HistoryStore {
     }
 
     private HistoryStore(Context ctx) {
-        this.file = new File(ctx.getFilesDir(), "reborn_hist.bin");
+        this.file = new File(ctx.getFilesDir(), "reborne_hist.bin");
     }
 
     public synchronized void recordTick(TelemetrySnapshot s) {

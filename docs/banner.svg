@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 280" width="1120" height="280" role="img" aria-label="Reborne — Pure ARM64 ASM Android Power Telemetry">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#060913"/>
+      <stop offset="55%" stop-color="#0B1222"/>
+      <stop offset="100%" stop-color="#07131E"/>
+    </linearGradient>
+    <radialGradient id="glowCyan" cx="16%" cy="50%" r="36%">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowEmr" cx="85%" cy="22%" r="34%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accentBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="50%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#A855F7"/>
+    </linearGradient>
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Outer card -->
+  <rect x="4" y="4" width="1112" height="272" rx="26" fill="url(#bg)" stroke="#1E293B" stroke-width="2"/>
+  <rect x="4" y="4" width="1112" height="272" rx="26" fill="url(#glowCyan)"/>
+  <rect x="4" y="4" width="1112" height="272" rx="26" fill="url(#glowEmr)"/>
+
+  <!-- Subtle PCB circuit traces on right -->
+  <g stroke="#1E293B" stroke-width="1.5" fill="none" opacity="0.65">
+    <path d="M840,36 L940,36 L964,60 L1080,60"/>
+    <path d="M880,78 L930,78 L954,102 L1060,102"/>
+    <path d="M910,250 L980,250 L1006,244 L1085,244"/>
+    <circle cx="840" cy="36" r="3" fill="#22D3EE" stroke="none"/>
+    <circle cx="880" cy="78" r="3" fill="#10B981" stroke="none"/>
+    <circle cx="910" cy="250" r="3" fill="#A855F7" stroke="none"/>
+    <circle cx="1080" cy="60" r="3" fill="#22D3EE" stroke="none"/>
+    <circle cx="1060" cy="102" r="3" fill="#10B981" stroke="none"/>
+  </g>
+
+  <!-- Top subtle gradient accent -->
+  <rect x="44" y="4" width="1032" height="3" rx="1.5" fill="url(#accentBar)" opacity="0.85"/>
+
+  <!-- Reborne Adaptive Icon (faithful to ic_launcher_foreground.xml) -->
+  <g transform="translate(64, 54)">
+    <rect x="0" y="0" width="172" height="172" rx="38" fill="#0A101E" stroke="#1E2D44" stroke-width="2.5"/>
+    <g transform="translate(-14, -14) scale(1.85)">
+      <path d="M54,28 A26,26 0 1,1 53.99,28 Z" fill="none" stroke="#1E2D44" stroke-width="2.8"/>
+      <path d="M54,28 A26,26 0 1,1 32,68" fill="none" stroke="#00E5FF" stroke-width="3.2" stroke-linecap="round" filter="url(#softGlow)"/>
+      <path d="M57,36 L42,57 L52,57 L49,72 L66,50 L55.5,50 Z" fill="#10B981" filter="url(#softGlow)"/>
+    </g>
+  </g>
+
+  <!-- Brand title & friendly tagline -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, sans-serif">
+    <circle cx="282" cy="84" r="7" fill="#22D3EE"/>
+    <text x="302" y="99" fill="#F8FAFC" font-size="54" font-weight="800" letter-spacing="2.5">REBORNE</text>
+    <text x="282" y="138" fill="#CBD5E1" font-size="22" font-weight="500">Real-time Android Power Telemetry &amp; PCB Energy Flow Visualizer</text>
+    <text x="282" y="168" fill="#94A3B8" font-size="16" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace">Pure AArch64 Assembly HD UI  •  Zero Bloat  •  No Skia / No EGL / No Third-Party SDKs</text>
+  </g>
+
+  <!-- Metric pills -->
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="700">
+    <!-- Pill 1 -->
+    <rect x="282" y="196" width="144" height="36" rx="18" fill="#22D3EE" fill-opacity="0.14" stroke="#22D3EE" stroke-opacity="0.65" stroke-width="1.5"/>
+    <text x="354" y="219" fill="#22D3EE" text-anchor="middle">~141 KB APK</text>
+
+    <!-- Pill 2 -->
+    <rect x="440" y="196" width="174" height="36" rx="18" fill="#10B981" fill-opacity="0.14" stroke="#10B981" stroke-opacity="0.65" stroke-width="1.5"/>
+    <text x="527" y="219" fill="#10B981" text-anchor="middle">ARM64 NEON ASM</text>
+
+    <!-- Pill 3 -->
+    <rect x="628" y="196" width="156" height="36" rx="18" fill="#A855F7" fill-opacity="0.14" stroke="#A855F7" stroke-opacity="0.65" stroke-width="1.5"/>
+    <text x="706" y="219" fill="#C084FC" text-anchor="middle">16 KB Aligned</text>
+
+    <!-- Pill 4 -->
+    <rect x="798" y="196" width="148" height="36" rx="18" fill="#F59E0B" fill-opacity="0.14" stroke="#F59E0B" stroke-opacity="0.65" stroke-width="1.5"/>
+    <text x="872" y="219" fill="#FBBF24" text-anchor="middle">2-Col Adaptive</text>
+
+    <!-- Pill 5 -->
+    <rect x="960" y="196" width="102" height="36" rx="18" fill="#3B82F6" fill-opacity="0.14" stroke="#3B82F6" stroke-opacity="0.65" stroke-width="1.5"/>
+    <text x="1011" y="219" fill="#60A5FA" text-anchor="middle">EN / FR</text>
+  </g>
+</svg>

@@ -28,9 +28,9 @@
 // JNI: void nativeUiSetFontAtlas(byte[] pixels, int pixelLen, int[] metrics, int[] ascents)
 // Copies 8-bit Roboto alpha atlas into .bss once at startup.
 // ============================================================================
-.global Java_com_reborn_power_NativeCore_nativeUiSetFontAtlas
-.type Java_com_reborn_power_NativeCore_nativeUiSetFontAtlas, %function
-Java_com_reborn_power_NativeCore_nativeUiSetFontAtlas:
+.global Java_com_reborne_power_NativeCore_nativeUiSetFontAtlas
+.type Java_com_reborne_power_NativeCore_nativeUiSetFontAtlas, %function
+Java_com_reborne_power_NativeCore_nativeUiSetFontAtlas:
     stp     x29, x30, [sp, #-64]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
@@ -95,7 +95,7 @@ Java_com_reborn_power_NativeCore_nativeUiSetFontAtlas:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #64
     ret
-.size Java_com_reborn_power_NativeCore_nativeUiSetFontAtlas, .-Java_com_reborn_power_NativeCore_nativeUiSetFontAtlas
+.size Java_com_reborne_power_NativeCore_nativeUiSetFontAtlas, .-Java_com_reborne_power_NativeCore_nativeUiSetFontAtlas
 
 // ============================================================================
 // ui_clear(x19=ctx, w0=abgr_color)

@@ -1,119 +1,104 @@
-# Reborne
+<p align="center">
+  <img src="docs/banner.svg" alt="Reborne — Pure ARM64 ASM Android Power Telemetry" width="100%" />
+</p>
 
-**Ultra-lightweight Android power telemetry & hardware routing monitor with a pure AArch64 Assembly native UI engine (~137 KB APK).**
-
-Reborne measures real-time charger input, battery output, system rail draw (`V_SYS`), conversion efficiency, per-IC temperatures, negotiated fast-charging protocols, and historical power consumption — with zero third-party libraries, zero Gradle bloat, zero Java Views, zero Skia, and zero EGL/OpenGL.
-
-> **Bilingual / Bilingue :** Reborne natively supports **English** and **French** (automatic system locale detection + instant `Auto / Français / English` switch in Settings).
-
----
-
-## Key Features
-
-### 1. Live Power Flow & PCB Routing Schematic
-- **Hardware-adaptive & Full-PCB modes**: Automatically adapts to detected hardware chips, with an optional *Full Hardware Schematic* toggle showing standby ICs (Qi coil, 2:1 charge pump, AFC fast-charge controller).
-- **End-to-end power path**:
-  `USB-C / Qi Wireless Coil` → `NVDC Buck` & `2:1 Direct Charge Pump (PPS)` → `BATT-FET` → `Main PMIC (V_SYS)` + `Fuel Gauge / Battery` → `CPU Buck (DVFS)` & `Display / LED Boost` → `SoC CPU / GPU`.
-- **Per-converter loss split**: During Direct PPS fast charging, separates **NVDC Buck** losses (on `V_SYS` only) from **2:1 Charge Pump** losses (on `P_bat`).
-- **Honest estimation markers (`~`)**: Every estimated value (e.g., when a PMIC does not expose `I_VBUS` or `V_SYS`) is explicitly prefixed with `~`, while direct hardware sensor readings are shown without `~`.
-
-### 2. Charger, Battery & Thermal Diagnostics
-- **Input & Output telemetry**: Live VBUS voltage, input current/power, cable+charger resistance (`ΔV/ΔI`), battery voltage & OCV, instant/average current, charge rate (`%/h`) & ETA, cell internal resistance (`mΩ`), capacity & health.
-- **Tangible throttling detection**: Distinguishes real charger/cable/thermal throttling (VBUS collapse, hardware AICL clamping, official `ThermalHAL` cooling states) from normal end-of-charge CV battery taper.
-- **Hardware chip & bus discovery**: Detects USB-C TCPC, charger PMICs, 2:1 charge pumps, wireless Qi receivers, fuel gauges, CPU DVFS bucks, and display boost/backlight controllers along with their communication bus (`I2C`, `SPI`, `SPMI`, `GPIO`, `MIPI-DSI`, `AXI/APB`) and live temperatures.
-- **SoC telemetry**: Real Linux `/proc/stat` CPU utilization delta, multi-cluster average CPU frequency, cross-platform GPU clock & duty-cycle load (Qualcomm KGSL, ARM Mali, Samsung Exynos, MediaTek GED, generic `devfreq` with `trans_stat` integration), and real hardware display backlight brightness.
-
-### 3. Consumption Breakdown & Binary Ring-Buffer History
-- **Real-time 8-component power model**: Self-calibrating breakdown (Screen, CPU, 4G/5G Modem, Wi-Fi, Bluetooth, NFC, GPS/Sensors, GPU/SoC) computed in AArch64 fixed/floating-point assembly.
-- **Ultra-compact binary history (`24 B/min`, max `240 KB` = 7 days)**: Zero-copy `mmap` ring buffer queried and bucket-averaged directly in AArch64 ASM across **1H / 6H / 24H / 7D** windows (Power, Stacked Components, Battery %/°C).
-- **Continuous background logging**: Lightweight OS-batched `JobScheduler` service (`HistoryJobService`, 15-min interval, zero WakeLock, persisted across reboots) + passive battery-change logging when the persistent notification is enabled.
-- **Cumulative app & subsystem drain**: Uses official `dumpsys batterystats --charged` when elevated (Root / ADB / Shizuku), falling back seamlessly to `UsageStatsManager`.
-
-### 4. Low-Overhead Companion Tools
-- **Floating HUD overlay** with configurable opacity (`20%–100%`).
-- **Persistent live notification** with throttling alerts.
-- **Home screen widgets** (`2×1` Mini and `4×1` Dashboard).
-- **Pure AMOLED (`#000000`) theme** and configurable refresh rate (`0.5s / 1.0s / 2.0s`).
+<p align="center">
+  <img src="https://img.shields.io/badge/APK_Size-~141_KB-22D3EE?style=flat-square&logo=android&logoColor=white" alt="APK Size ~141 KB" />
+  <img src="https://img.shields.io/badge/Native_UI-AArch64_ASM-10B981?style=flat-square" alt="AArch64 ASM" />
+  <img src="https://img.shields.io/badge/Android-8.0%2B_(API_26%E2%80%9335)-A855F7?style=flat-square" alt="Android 8.0+" />
+  <img src="https://img.shields.io/badge/Page_Alignment-16_KB_Ready-F59E0B?style=flat-square" alt="16 KB Page Aligned" />
+  <img src="https://img.shields.io/badge/Languages-English_%7C_Fran%C3%A7ais-3B82F6?style=flat-square" alt="English and French" />
+</p>
 
 ---
 
-## Privilege Tiers (Automatic Priority)
+### ⚡ Why Reborne?
 
-Reborne works on any Android 8.0+ device out of the box and automatically upgrades telemetry depth when elevated access is available:
+Most battery monitors either show a rough guess of charging watts or ship megabytes of frameworks just to draw a few numbers.
 
-1. **Root (`UID 0`)** — Automatic detection for Magisk, KernelSU, APatch, and SuperSU via a single persistent shell pipe (zero fork per tick).
-2. **ADB Hardware Daemon (`UID 2000`)** — Persistent Binder daemon without requiring Shizuku or Root:
-   ```bash
-   adb shell 'APK=$(pm path com.reborn.power | head -n1 | cut -d: -f2); nohup app_process -Djava.class.path="$APK" / com.reborn.power.AdbServer >/dev/null 2>&1 </dev/null &'
-   ```
-   *(You can also copy this command directly from Reborne's Settings modal.)*
-3. **Shizuku** — Supported via Binder IPC when Shizuku is installed and authorized.
-4. **Direct Sysfs / Android API** — Zero-privilege fallback reading world-readable sysfs nodes, `BatteryManager`, and `UsageStatsManager`.
+**Reborne** takes the opposite route: it reads your phone's real power hardware (`VBUS`, `PMIC`, `2:1 charge pump`, `Qi wireless coil`, `fuel gauge`, `ThermalHAL`, `CPU/GPU` rails) and draws an entire **1080p HD interactive interface directly in handwritten AArch64 Assembly** — no Gradle bloat, no third-party SDKs, no Java Views, no Skia, and no OpenGL/EGL overhead.
+
+The whole signed app fits in **~141 KB** (`~53 KB` of native ARM64 machine code) and runs effortlessly on phones, tablets, and foldables in **English** and **French**.
 
 ---
 
-## Architecture & Repository Layout
+### 🔌 Live Power Flow & PCB Routing
 
-Reborne renders its entire 1080p HD interface directly into an `ANativeWindow` (`RGBA_8888`) using handwritten AArch64 NEON/SDF assembly (`libreborn.so`, ~52 KB, 16 KB page-aligned for zero-extraction `mmap` on Android 15+).
+Watch energy travel across your device's actual power path in real time — from the **USB-C port** or **Qi wireless coil**, through the **NVDC Buck** and **2:1 Direct Charge Pump (PPS)**, past the **BATT-FET**, into your **Battery** and **Main PMIC (`V_SYS`)**, and all the way down to the **CPU DVFS Buck**, **Display Boost**, and **SoC CPU/GPU**.
 
-```text
-.
-├── AndroidManifest.xml             # App manifest (minSdk 26, targetSdk 35, zero-extract .so)
-├── build.sh                        # Standalone build script (clang/lld + aapt2 + javac + R8 + apksigner)
-├── proguard-rules.pro              # R8 shrinking & obfuscation rules
-├── native/
-│   ├── reborn_arm64.s              # Pure AArch64 core: sysfs I/O, physics engine, mmap history, power model
-│   ├── reborn_font_arm64.s         # 8-bit anti-aliased Roboto atlas blitter & SDF/NEON graphics primitives
-│   ├── reborn_ui_arm64.s           # Native UI engine: lifecycle, touch/fling, header, Tab 0 & FR/EN helpers
-│   └── reborn_ui_tab1_arm64.s      # Tab 1 (real-time donut, history charts, cumulative drain) & Settings modal
-├── src/
-│   ├── com/reborn/power/
-│   │   ├── MainActivity.java       # Slim SurfaceView host & JNI bridge
-│   │   ├── NativeCore.java         # JNI declarations for libreborn.so
-│   │   ├── FontAtlas.java          # Runtime Roboto alpha-atlas rasterizer (0 bytes stored in APK)
-│   │   ├── PowerCollector.java     # Multi-tier telemetry collector, chip/protocol/throttle/GPU engine
-│   │   ├── SubsystemEstimator.java # Hardware backlight, /proc/stat CPU load, cluster freq & ASM model bridge
-│   │   ├── HistoryStore.java       # 24-byte/min binary ring-buffer writer & native UI feeder
-│   │   ├── HistoryJobService.java  # 15-min OS-batched background history logger
-│   │   ├── ConsumptionAnalyzer.java# BatteryStats & UsageStats per-app/subsystem analyzer
-│   │   ├── TelemetrySnapshot.java  # Snapshot data model
-│   │   ├── AdbServer.java          # Standalone UID 2000 Binder telemetry daemon
-│   │   ├── AdbBridge.java          # Client Binder bridge to AdbServer
-│   │   ├── ShizukuBridge.java      # Direct Shizuku Binder IPC client
-│   │   ├── RebornShizukuProvider.java # ContentProvider handshake for Shizuku/ADB Binder delivery
-│   │   ├── MonitorService.java     # Optional persistent notification service
-│   │   ├── OverlayService.java     # Optional floating HUD overlay
-│   │   ├── WidgetUpdater.java      # 2×1 & 4×1 AppWidget renderer
-│   │   ├── WidgetMiniProvider.java # 2×1 widget receiver
-│   │   ├── WidgetFullProvider.java # 4×1 widget receiver
-│   │   ├── RebornPrefs.java        # SharedPreferences & snapshot cache
-│   │   ├── I18n.java               # Zero-allocation FR/EN locale helper
-│   │   └── Fmt.java                # Fixed-point formatting utilities
-│   └── moe/shizuku/api/
-│       └── BinderContainer.java    # Shizuku Binder Parcelable container
-└── res/                            # Adaptive launcher icon, widget layouts & styles
-```
+<p align="center">
+  <img src="docs/flow-schematic.svg" alt="Reborne Power Flow & PCB Routing Schematic" width="100%" />
+</p>
+
+- **Hardware-adaptive & Full-PCB modes** — shows only your device's active power path by default, or toggle *Full Hardware Schematic* in Settings to reveal standby chips too.
+- **Per-converter loss split** — during Direct PPS fast charging, separates NVDC Buck losses (powering `V_SYS`) from 2:1 Charge Pump losses (powering the battery).
+- **Honest `~` estimation markers** — direct hardware sensor readings appear cleanly as-is, while any reconstructed value (when a PMIC hides `I_VBUS` or `V_SYS`) is transparently prefixed with `~`.
+- **Real throttling detection** — tells genuine charger/cable/thermal throttling (VBUS collapse, AICL clamping, `ThermalHAL` cooling states) apart from normal end-of-charge CV tapering.
 
 ---
 
-## Building from Source
+### 📊 Real-Time Breakdown, 7-Day History & 2-Column Wide Mode
 
-### Prerequisites
-- Linux / macOS shell with `bash`, `python3`, and `7z` (`p7zip-full`)
-- **JDK 11+** (`javac`, `keytool`)
-- **Android SDK** (`build-tools`, `platforms/android-35` or newer) and **Android NDK** (`clang`, `ld.lld`, `llvm-objcopy`)
+Rotate your phone, open Reborne on a tablet, or unfold your device: the native ASM renderer automatically switches to a **full-width 2-column dashboard** with a compact single-row header and zero stretching.
 
-### Build Commands
+<p align="center">
+  <img src="docs/dashboard-preview.svg" alt="Reborne 2-Column Adaptive Dashboard Preview" width="100%" />
+</p>
+
+- **8-component live power model** — Screen (real hardware backlight), CPU (`/proc/stat` delta + multi-cluster freq), 4G/5G Modem, Wi-Fi, Bluetooth, NFC, GPS/Sensors, and GPU/SoC (Qualcomm KGSL, ARM Mali, Exynos, MediaTek GED, generic `devfreq`).
+- **Featherweight binary history (`24 B/min`, max `240 KB` = 7 days)** — zero-copy `mmap` ring buffer queried directly in ARM64 ASM across **1H / 6H / 24H / 7D** windows (*Power*, *Components*, *Battery %/°C*), kept up to date in the background via OS-batched `JobScheduler` (zero WakeLock).
+- **Cumulative app & subsystem drain** — parses official `dumpsys batterystats --charged` when elevated, or falls back smoothly to `UsageStatsManager`.
+- **Handy companions** — Floating HUD overlay (adjustable `20%–100%` opacity), persistent notification with throttling alerts, `2×1` & `4×1` home screen widgets, and a pure `#000000` AMOLED theme.
+
+---
+
+### 🚀 Quick Start & Privilege Modes
+
+Reborne works out of the box on any **Android 8.0+ (ARM64)** device, and automatically unlocks deeper hardware sensors when elevated access is present:
+
+| Tier | How it works | What it unlocks |
+| :--- | :--- | :--- |
+| **1. Root (`UID 0`)** | Automatic (Magisk, KernelSU, APatch, SuperSU) via a single persistent shell pipe | Full sysfs access, all PMIC/ADC nodes, `ThermalHAL`, `batterystats` |
+| **2. ADB Mode (`UID 2000`)** | Standalone zero-Shizuku Binder daemon (`AdbServer`) | Deep sysfs, Qualcomm/Pixel/Exynos chip discovery, `ThermalHAL`, `batterystats` |
+| **3. Shizuku** | Direct Binder IPC | Same privileged telemetry when Shizuku is running |
+| **4. Standard API** | Zero setup needed | BatteryManager, world-readable sysfs, `UsageStatsManager` |
+
+#### Launching ADB Mode (no Root, no Shizuku required)
+
+Connect your phone via USB (or Wireless ADB) and run:
+
 ```bash
-export ANDROID_HOME=/path/to/Android/Sdk
-chmod +x build.sh
-./build.sh
+adb shell 'APK=$(pm path com.reborne.power | head -n1 | cut -d: -f2); setsid app_process -Djava.class.path="$APK" / com.reborne.power.AdbServer </dev/null >/dev/null 2>&1 &'
 ```
 
-`build.sh` automatically detects the newest installed `build-tools`, `platforms`, and `ndk` under `$ANDROID_HOME`, assembles `libreborn.so` with 16 KB page alignment, shrinks Java bytecode with R8, and produces `reborne.apk`.
+> 💡 **Tip:** You can also copy this exact command with one tap from **Reborne → Settings (⚙) → Copy ADB Command**. The daemon reconnects automatically whenever you reopen or update the app (it only needs to be restarted after a phone reboot).
 
-### Custom Signing (Release Builds)
-By default, `./build.sh` generates a local development keystore (`reborn-debug.keystore`, ignored by Git). For release builds, pass your own keystore via environment variables:
+---
+
+### 🛠️ Building from Source
+
+Reborne uses a single self-contained build script — no Gradle daemon, no Maven downloads, compiles in ~10 seconds.
+
+#### Prerequisites
+- Linux or macOS with `bash`, `python3`, and `7z` (`p7zip-full`)
+- **JDK 11+** (`javac`, `keytool`)
+- **Android SDK** (`build-tools`, `platforms/android-35`+) & **Android NDK** (`clang`, `ld.lld`, `llvm-objcopy`)
+
+#### Build & Install
+
+```bash
+git clone https://github.com/toto777888/Reborne.git
+cd Reborne
+export ANDROID_HOME=/path/to/Android/Sdk   # auto-detected if in ~/Android/Sdk
+./build.sh
+adb install -r reborne.apk
+```
+
+<details>
+<summary><strong>🔐 Custom release signing</strong></summary>
+
+By default, `./build.sh` generates a local development keystore (`reborne-debug.keystore`, ignored by Git). For release builds, pass your own keystore via environment variables:
+
 ```bash
 KEYSTORE=/path/to/release.keystore \
 KEY_ALIAS=myalias \
@@ -122,14 +107,56 @@ KEY_PASS=... \
 ./build.sh
 ```
 
-### Install via ADB
-```bash
-adb install -r reborne.apk
+</details>
+
+<details>
+<summary><strong>🗂️ Project Architecture & File Map</strong></summary>
+
+Reborne renders its interface straight into an `ANativeWindow` (`RGBA_8888`) using handwritten AArch64 NEON & SDF assembly (`libreborne.so`, ~53 KB, `extractNativeLibs="false"`, strictly **16 KB page-aligned** for Android 15+ zero-extraction `mmap`).
+
+```text
+.
+├── AndroidManifest.xml                # App manifest (minSdk 26, targetSdk 35, zero-extract .so)
+├── build.sh                           # Standalone build pipeline (clang/lld + aapt2 + javac + R8 + 16KB packer)
+├── proguard-rules.pro                 # R8 shrinking & obfuscation rules
+├── docs/                              # Vector SVG visuals for README
+├── native/
+│   ├── reborne_arm64.s                # Pure AArch64 core: sysfs I/O, physics engine, mmap history, power model
+│   ├── reborne_font_arm64.s           # 8-bit AA Roboto blitter & SDF/NEON graphics primitives
+│   ├── reborne_ui_arm64.s             # Native UI engine: adaptive 1/2-col viewport, touch/fling, header, Tab 0
+│   └── reborne_ui_tab1_arm64.s        # Tab 1 (live donut, history charts, cumulative drain) & 2-col Settings modal
+├── src/
+│   ├── com/reborne/power/
+│   │   ├── MainActivity.java          # Slim SurfaceView host & JNI bridge
+│   │   ├── NativeCore.java            # JNI bindings for libreborne.so
+│   │   ├── FontAtlas.java             # One-shot runtime Roboto alpha-atlas rasterizer (0 B stored in APK)
+│   │   ├── PowerCollector.java        # Multi-tier collector + universal chip/protocol/throttle/GPU discovery
+│   │   ├── SubsystemEstimator.java    # Hardware backlight, /proc/stat CPU load, cluster freq & ASM model bridge
+│   │   ├── HistoryStore.java          # 24 B/min binary ring-buffer writer & native UI feeder
+│   │   ├── HistoryJobService.java     # 15-min OS-batched background history logger
+│   │   ├── ConsumptionAnalyzer.java   # BatteryStats & UsageStats per-app/subsystem analyzer
+│   │   ├── TelemetrySnapshot.java     # Telemetry data model
+│   │   ├── AdbServer.java             # Standalone UID 2000 Binder telemetry daemon
+│   │   ├── AdbBridge.java             # Client Binder bridge to AdbServer
+│   │   ├── ShizukuBridge.java         # Direct Shizuku Binder IPC client
+│   │   ├── ReborneShizukuProvider.java# ContentProvider handshake for Shizuku/ADB Binder delivery
+│   │   ├── MonitorService.java        # Persistent notification & throttling alert service
+│   │   ├── OverlayService.java        # Floating HUD overlay service
+│   │   ├── WidgetUpdater.java         # 2×1 & 4×1 AppWidget renderer
+│   │   ├── WidgetMiniProvider.java    # 2×1 widget receiver
+│   │   ├── WidgetFullProvider.java    # 4×1 widget receiver
+│   │   ├── RebornePrefs.java          # SharedPreferences & snapshot cache
+│   │   ├── I18n.java                  # Zero-allocation EN/FR locale helper
+│   │   └── Fmt.java                   # Fixed-point formatting utilities
+│   └── moe/shizuku/api/
+│       └── BinderContainer.java       # Shizuku Binder Parcelable container
+└── res/                               # Adaptive vector launcher icon, widget layouts & theme
 ```
+
+</details>
 
 ---
 
-## Compatibility
-- **OS**: Android 8.0 (API 26) through Android 17 (API 37)
-- **ABI**: `arm64-v8a` (64-bit ARM, 16 KB ELF page-aligned)
-- **Tested SoC / PMIC families**: Google Tensor (`S2MPG10/11`, `MAX77759`, `PCA9468`, `IDT P9221/P9412`, Mali), Qualcomm Snapdragon (`PM8xxx`, `SMB139x`, Adreno KGSL), Samsung Exynos / AFC, MediaTek (`MT63xx`, GED), Unisoc (`SC27xx`, `SGM4154x`, `OCP8137`, Mali `devfreq`).
+### 🤝 Contributing & Feedback
+
+Found a new PMIC, charge pump, Qi controller, or GPU sysfs layout on your device? Issues and pull requests are welcome at [github.com/toto777888/Reborne](https://github.com/toto777888/Reborne)!
