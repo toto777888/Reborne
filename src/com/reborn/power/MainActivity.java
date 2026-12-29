@@ -673,6 +673,8 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         if ("Chargeur Sans-Fil (WLC)".equals(role)) return "Wireless Charger (WLC)";
         if ("PMIC Chargeur (Buck)".equals(role)) return "Charger PMIC (Buck)";
         if ("PMIC Principal".equals(role)) return "Main PMIC";
+        if ("PMIC Secondaire (Aux)".equals(role)) return "Sub-PMIC (Aux)";
+        if ("PMIC Contrôle (ADC/RTC)".equals(role)) return "Control PMIC (ADC/RTC)";
         if ("Charge Rapide (AFC)".equals(role)) return "Fast Charge IC (AFC)";
         if ("Régulateur CPU (Buck)".equals(role)) return "CPU DVFS Buck Regulator";
         if ("Convertisseur Boost (Écran)".equals(role)) return "Display Boost / Backlight";

@@ -6267,7 +6267,7 @@ render_tab0:
     cmp     w11, #'\n'
     bne     .Lt0_cnt_ch
     add     w26, w26, #1
-    cmp     w26, #10
+    cmp     w26, #14
     blt     .Lt0_cnt_ch
 .Lt0_cnt_ch_d:
     // Card height = 278 + chipCount * 168 (room for chassis thermal line + battery footer)

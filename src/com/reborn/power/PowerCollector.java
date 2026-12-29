@@ -34,8 +34,11 @@ public final class PowerCollector {
             "if [ \"$c\" = D ];then " +
             "for d in /sys/class/power_supply/*;do [ -e \"$d\" ]||continue;echo \"@CHIP:${d##*/}|$(readlink -f \"$d\" 2>/dev/null)|$(cat \"$d/device/name\" 2>/dev/null)|$(cat \"$d/device/modalias\" 2>/dev/null)\";done;" +
             "for b in i2c platform spmi;do t=i2c;[ \"$b\" = platform ]&&t=plat;[ \"$b\" = spmi ]&&t=spmi;for drv in /sys/bus/$b/drivers/*;do [ -d \"$drv\" ]||continue;n=\"${drv##*/}\";" +
-            "case \"$n\" in *chg*|*charg*|*fgu*|*fuel*|*gauge*|*pmic*|*typec*|*tcpc*|*afc*|*wlc*|*wireless*|*pump*|*sgm415*|*bq25*|*bq24*|*bq27*|*sy697*|*upm6*|*eta69*|*fan540*|*rt94*|*rt975*|*rt171*|*hl70*|*hl71*|*mp27*|*sc85*|*sc898*|*ln800*|*nu21*|*nu16*|*pca946*|*max77*|*max17*|*s2mu*|*s2mp*|*s2mg*|*s2asl*|*s2miw*|*s2dos*|*sm57*|*sm54*|*sm56*|*smb1*|*mt63*|*cw201*|*cw221*|*lc709*|*fusb30*|*ptn51*|*tusb32*|*husb31*|*wusb38*|*p941*|*p922*|*p938*|*stwlc*|*cps40*|*sc27xx-reg*|*sc27xx-pd*|*sc2730*|*cpudvfs*|*ocp813*|*tps651*|*sm5109*|*rt4801*|*ktz886*|*lm369*|*lm362*|*fan535*|*syr82*|*syr83*|*pm8*|*rpmh*reg*|*wled*|*oled*|*exynos-dsim*|*drmdsim*|*mdss*dsi*|*mtk*disp*|*sprd*dpu*) " +
-            "for ch in \"$drv\"/*;do cn=\"${ch##*/}\";case \"$cn\" in bind|unbind|uevent|module) continue;;esac;[ \"$t\" = i2c ]&&case \"$cn\" in [0-9]*-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]);;*) continue;;esac;echo \"@DRV:$t|$n|$cn|$(readlink -f \"$ch\" 2>/dev/null)\";break;done;;esac;done;done;" +
+            "case \"$n\" in *chg*|*charg*|*fgu*|*fuel*|*gauge*|*pmic*|*typec*|*tcpc*|*ucsi*|*afc*|*wlc*|*wireless*|*pump*|*sgm415*|*bq25*|*bq24*|*bq27*|*sy697*|*upm6*|*eta69*|*fan540*|*rt94*|*rt975*|*rt171*|*hl70*|*hl71*|*mp27*|*sc85*|*sc898*|*ln800*|*nu21*|*nu16*|*pca946*|*max77*|*max17*|*s2mu*|*s2mp*|*s2mg*|*s2asl*|*s2miw*|*s2dos*|*sm57*|*sm54*|*sm56*|*smb1*|*mt63*|*cw201*|*cw221*|*lc709*|*fusb30*|*ptn51*|*tusb32*|*husb31*|*wusb38*|*p941*|*p922*|*p938*|*stwlc*|*cps40*|*sc27xx-reg*|*sc27xx-pd*|*sc2730*|*cpudvfs*|*ocp813*|*tps651*|*sm5109*|*rt4801*|*ktz886*|*lm369*|*lm362*|*fan535*|*syr82*|*syr83*|*pm8*|*rpmh*reg*|*wled*|*oled*|*amoled*|*exynos-dsim*|*drmdsim*|*mdss*dsi*|*msm-dsi*|*mtk*disp*|*sprd*dpu*|qcom-spmi-gpio|spmi-temp-alarm|bcl_pmic5|rtc-pm8xxx|qcom-spmi-adc5) " +
+            "mc=0;case \"$n\" in qcom-spmi-gpio|spmi-temp-alarm|bcl_pmic5|qpnp-amoled-regulator|rtc-pm8xxx|qcom-spmi-adc5) mc=1;;esac;" +
+            "for ch in \"$drv\"/*;do cn=\"${ch##*/}\";case \"$cn\" in bind|unbind|uevent|module) continue;;esac;[ \"$t\" = i2c ]&&case \"$cn\" in [0-9]*-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]);;*) continue;;esac;echo \"@DRV:$t|$n|$cn|$(readlink -f \"$ch\" 2>/dev/null)\";[ \"$mc\" = 0 ]&&break;done;;esac;done;done;" +
+            "[ -e /sys/class/qcom-battery/charge_pump_enable ]&&echo \"@QCOM_BAT:pump\";" +
+            "[ -e /sys/class/qcom-battery/wls_en -o -e /sys/class/power_supply/wireless ]&&echo \"@QCOM_BAT:wls\";" +
             "for bl in /sys/class/backlight/*;do [ -d \"$bl\" ]&&echo \"@BL_NAME:${bl##*/}|$(readlink -f \"$bl\" 2>/dev/null)\"&&break;done;" +
             "for p in /sys/devices/platform/*/*/*/usb_power_delivery/pd* /sys/class/usb_power_delivery/pd*;do [ -d \"$p\" ]||continue;echo \"@PD_REV:$(cat \"$p/revision\" 2>/dev/null)\";" +
             "for k in \"$p\"/source-capabilities/* \"$p\"/sink-capabilities/*;do [ -d \"$k\" ]||continue;echo \"@PD_CAP:${k##*/}|$(cat \"$k/voltage\" 2>/dev/null)|$(cat \"$k/maximum_current\" \"$k/operational_current\" 2>/dev/null|head -n1)\";done;done;" +
@@ -55,6 +58,7 @@ public final class PowerCollector {
             "[ -r /proc/stat ]&&echo \"@CPU_STAT:$(head -n1 /proc/stat 2>/dev/null)\";" +
             "for bl in /sys/class/backlight/*;do [ -d \"$bl\" ]||continue;b=$(head -n1 \"$bl/actual_brightness\" 2>/dev/null);[ -z \"$b\" ]&&b=$(head -n1 \"$bl/brightness\" 2>/dev/null);m=$(head -n1 \"$bl/max_brightness\" 2>/dev/null);[ -n \"$b\" ]&&[ -n \"$m\" ]&&[ \"$m\" -gt 0 ] 2>/dev/null&&echo \"@BL:$b|$m\"&&break;done;" +
             "if [ -r /sys/class/kgsl/kgsl-3d0/clock_mhz ];then echo \"@GPU_M:$(head -n1 /sys/class/kgsl/kgsl-3d0/clock_mhz 2>/dev/null)|$(head -n1 /sys/class/kgsl/kgsl-3d0/max_clock_mhz 2>/dev/null)|$(head -n1 /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null)\";" +
+            "elif [ -r /sys/class/kgsl/kgsl-3d0/gpubusy ];then echo \"@GPU_KGSL_BUSY:$(head -n1 /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null)|$(head -n1 /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null)\";" +
             "elif [ -r /sys/class/misc/mali0/device/cur_freq ];then g=/sys/class/misc/mali0/device;u=$(head -n1 \"$g/utilization\" 2>/dev/null);[ -z \"$u\" ]&&u=$(head -n1 \"$g/gpu_busy_percentage\" 2>/dev/null);mn=$(head -n1 \"$g/min_freq\" 2>/dev/null);[ -z \"$mn\" ]&&mn=$(head -n1 \"$g/hint_min_freq\" 2>/dev/null);echo \"@GPU_H:$(head -n1 \"$g/cur_freq\" 2>/dev/null)|$(head -n1 \"$g/max_freq\" 2>/dev/null)|$u|$mn\";" +
             "[ -r \"$g/trans_stat\" ]&&echo \"@GPU_TS:$(awk '/^[ *]*[0-9]+:/{f=$1;gsub(/[^0-9]/,\"\",f);if(f>0&&$NF~/^[0-9]+$/)printf \"%s:%s,\",f,$NF}' \"$g/trans_stat\" 2>/dev/null)\";" +
             "elif [ -r /sys/kernel/gpu/gpu_clock ];then echo \"@GPU_H:$(head -n1 /sys/kernel/gpu/gpu_clock 2>/dev/null)|$(head -n1 /sys/kernel/gpu/gpu_max_clock 2>/dev/null)|$(head -n1 /sys/kernel/gpu/gpu_busy 2>/dev/null)|$(head -n1 /sys/kernel/gpu/gpu_min_clock 2>/dev/null)\";" +
@@ -599,6 +603,13 @@ public final class PowerCollector {
         if (snap.gpuCurMhz <= 0) {
             int directGpu = SubsystemEstimator.readDirectGpuMhz();
             if (directGpu > 0) snap.gpuCurMhz = directGpu;
+        }
+        if (snap.gpuLoadPct < 0) {
+            int directBusy = SubsystemEstimator.readDirectKgslBusyPct();
+            if (directBusy >= 0) {
+                snap.gpuLoadPct = directBusy;
+                snap.gpuLoadEstimated = false;
+            }
         }
 
         // Live Subsystem Estimation + Physics-Consistent Power Reconciliation!
@@ -1703,9 +1714,15 @@ public final class PowerCollector {
 
         String blName = "";
         String blPath = "";
+        boolean qcomHasPump = false;
+        boolean qcomHasWls = false;
         for (String line : lines) {
             if (line.startsWith("@SOC:")) {
                 cachedSocString = line.substring(5).trim();
+            } else if (line.startsWith("@QCOM_BAT:")) {
+                String v = line.substring(10).trim();
+                if ("pump".equals(v)) qcomHasPump = true;
+                else if ("wls".equals(v)) qcomHasWls = true;
             } else if (line.startsWith("@BL_NAME:")) {
                 String[] bp = line.substring(9).split("\\|", -1);
                 if (bp.length >= 1) blName = bp[0].trim();
@@ -1756,6 +1773,18 @@ public final class PowerCollector {
 
         // Also run direct bound-driver & SystemProperties scan (covers SELinux-blocked power_supply OEMs!)
         scanLocalBoundDrivers(dedup);
+        if (qcomHasPump || new File("/sys/class/qcom-battery/charge_pump_enable").exists()) {
+            if (!hasRole(dedup, "Chargeur Direct / PPS")) {
+                dedup.put("cp_qcom", new TelemetrySnapshot.ChipInfo("Chargeur Direct / PPS",
+                        "Qualcomm Direct Charge Pump (2:1)", "qcom-battery • Bus SPMI / GLINK"));
+            }
+        }
+        if (qcomHasWls || new File("/sys/class/qcom-battery/wls_en").exists() || new File("/sys/class/power_supply/wireless").exists()) {
+            if (!hasRole(dedup, "Chargeur Sans-Fil (WLC)")) {
+                dedup.put("wlc_qcom", new TelemetrySnapshot.ChipInfo("Chargeur Sans-Fil (WLC)",
+                        "Contrôleur Qi Sans-fil (WLC)", "qcom,pmic_glink • Bus GLINK / I2C"));
+            }
+        }
         ensureBacklightDisplayChip(dedup, blName, blPath);
         ensureIntegratedCpuBuck(dedup);
 
@@ -1811,6 +1840,15 @@ public final class PowerCollector {
         cachedChips.clear();
         Map<String, TelemetrySnapshot.ChipInfo> dedup = new LinkedHashMap<>();
         scanLocalBoundDrivers(dedup);
+        if (new File("/sys/class/qcom-battery/charge_pump_enable").exists() && !hasRole(dedup, "Chargeur Direct / PPS")) {
+            dedup.put("cp_qcom", new TelemetrySnapshot.ChipInfo("Chargeur Direct / PPS",
+                    "Qualcomm Direct Charge Pump (2:1)", "qcom-battery • Bus SPMI / GLINK"));
+        }
+        if ((new File("/sys/class/qcom-battery/wls_en").exists() || new File("/sys/class/power_supply/wireless").exists())
+                && !hasRole(dedup, "Chargeur Sans-Fil (WLC)")) {
+            dedup.put("wlc_qcom", new TelemetrySnapshot.ChipInfo("Chargeur Sans-Fil (WLC)",
+                    "Contrôleur Qi Sans-fil (WLC)", "qcom,pmic_glink • Bus GLINK / I2C"));
+        }
         ensureBacklightDisplayChip(dedup, "", "");
         ensureIntegratedCpuBuck(dedup);
         dedup.put("soc", new TelemetrySnapshot.ChipInfo(
@@ -1873,8 +1911,13 @@ public final class PowerCollector {
         boolean isI2c = "i2c".equals(busTag);
         for (File drv : drvs) {
             String dn = drv.getName();
+            String low = dn.toLowerCase(Locale.US);
+            boolean multiChild = low.equals("qcom-spmi-gpio") || low.equals("spmi-temp-alarm")
+                    || low.equals("bcl_pmic5") || low.equals("qpnp-amoled-regulator")
+                    || low.equals("rtc-pm8xxx") || low.equals("qcom-spmi-adc5");
             File[] children = drv.listFiles();
             if (children == null) continue;
+            int emitted = 0;
             for (File ch : children) {
                 String cn = ch.getName();
                 if ("bind".equals(cn) || "unbind".equals(cn) || "uevent".equals(cn) || "module".equals(cn)) continue;
@@ -1882,14 +1925,88 @@ public final class PowerCollector {
                 String rp = "";
                 try { rp = ch.getCanonicalPath(); } catch (Throwable ignored) {}
                 classifyBoundDriver(out, busTag, dn, cn, rp);
-                break;
+                emitted++;
+                if (!multiChild || emitted >= 8) break;
             }
+        }
+    }
+
+    private void classifyQualcommSpmiChild(Map<String, TelemetrySnapshot.ChipInfo> out, String drvName, String devName) {
+        if (devName == null || !devName.contains("qcom,")) return;
+        // Parse e.g. "c440000.qcom,spmi:qcom,pm8350b@3:qcom,amoled" -> chip="pm8350b", sid="3"
+        String lowDev = devName.toLowerCase(Locale.US);
+        int idx = lowDev.indexOf(":qcom,pm");
+        if (idx < 0) idx = lowDev.indexOf(":qcom,smb");
+        if (idx < 0) return;
+        int start = idx + 6; // after ":qcom,"
+        int at = lowDev.indexOf('@', start);
+        if (at <= start) return;
+        String chip = lowDev.substring(start, at);
+        int colon = lowDev.indexOf(':', at + 1);
+        String sidHex = (colon > at + 1 ? lowDev.substring(at + 1, colon) : lowDev.substring(at + 1)).toUpperCase(Locale.US);
+        String sidBus = sidHex.length() == 1 ? ("SPMI 0-0" + sidHex) : ("SPMI 0-" + sidHex);
+        String chipUp = chip.toUpperCase(Locale.US);
+        String lowDrv = drvName.toLowerCase(Locale.US);
+
+        if (lowDrv.contains("amoled") || lowDev.contains(":qcom,amoled")) {
+            out.remove("disp_dsi");
+            out.remove("disp_bl");
+            out.put("disp_amoled_" + chip, new TelemetrySnapshot.ChipInfo(
+                    "Convertisseur Boost (Écran)", "Qualcomm " + chipUp + " AMOLED Boost",
+                    drvName + " • " + sidBus));
+        }
+
+        if (chip.startsWith("smb139")) {
+            out.remove("cp_qcom");
+            out.put("cp_" + chip, new TelemetrySnapshot.ChipInfo(
+                    "Chargeur Direct / PPS", "Qualcomm " + chipUp + " Charge Pump (2:1)",
+                    chip + " • " + sidBus));
+        } else if (chip.startsWith("pmk")) {
+            out.put("pmk_" + chip, new TelemetrySnapshot.ChipInfo(
+                    "PMIC Contrôle (ADC/RTC)", "Qualcomm " + chipUp + " Control PMIC",
+                    chip + " • " + sidBus));
+        } else if (chip.startsWith("pmi") || chip.endsWith("b") || chip.endsWith("ba")) {
+            // Qualcomm Charger PMIC family (PM8350B, PM8550B, PM7250B, PM7550BA, PMI8998): Buck + QBG Fuel Gauge + USB-C PD
+            out.remove("chg_glink");
+            out.put("chg_" + chip, new TelemetrySnapshot.ChipInfo(
+                    "PMIC Chargeur (Buck)", "Qualcomm " + chipUp + " Charger PMIC",
+                    chip + " • " + sidBus));
+            out.remove("fg_glink");
+            if (!hasRole(out, "Fuel Gauge (Jauge)")) {
+                out.put("fg_" + chip, new TelemetrySnapshot.ChipInfo(
+                        "Fuel Gauge (Jauge)", "Qualcomm " + chipUp + " QBG Fuel Gauge",
+                        chip + " (QBG) • " + sidBus));
+            }
+            out.remove("tcpc_");
+            out.remove("tcpc_ucsi");
+            if (!hasRole(out, "Contrôleur USB-C / PD")) {
+                out.put("tcpc_" + chip, new TelemetrySnapshot.ChipInfo(
+                        "Contrôleur USB-C / PD", "Qualcomm " + chipUp + " USB-C / PD",
+                        "ucsi_glink • " + sidBus));
+            }
+        } else if (chip.endsWith("c") || chip.endsWith("l") || chip.endsWith("vs") || chip.endsWith("ve")) {
+            out.put("subpmic_" + chip, new TelemetrySnapshot.ChipInfo(
+                    "PMIC Secondaire (Aux)", "Qualcomm " + chipUp + " Sub-PMIC",
+                    chip + " • " + sidBus));
+        } else if (chip.startsWith("pm")) {
+            // Main Qualcomm SoC PMIC (PM7325, PM8350, PM8450, PM8550, PM8150, PM6150, PM6350)
+            out.put("pmic_" + chip, new TelemetrySnapshot.ChipInfo(
+                    "PMIC Principal", "Qualcomm " + chipUp + " Main PMIC",
+                    chip + " • " + sidBus));
         }
     }
 
     private void classifyBoundDriver(Map<String, TelemetrySnapshot.ChipInfo> out,
                                      String busTag, String drvName, String devName, String realPath) {
         String low = drvName.toLowerCase(Locale.US);
+        // Extract exact Qualcomm SPMI PMIC models (PM7325, PM8350B, PM8350C, PMK8350, PM8550, etc.) from bound child names!
+        if (devName != null && (devName.contains(":qcom,pm") || devName.contains(":qcom,smb"))) {
+            classifyQualcommSpmiChild(out, drvName, devName);
+            if (low.equals("qcom-spmi-gpio") || low.equals("spmi-temp-alarm") || low.equals("bcl_pmic5")
+                    || low.equals("rtc-pm8xxx") || low.equals("qcom-spmi-adc5") || low.contains("amoled")) {
+                return;
+            }
+        }
         String bus = extractBusAddress(realPath != null && !realPath.isEmpty() ? realPath : devName);
         if (bus.isEmpty() && "i2c".equals(busTag)) bus = extractBusAddress(devName);
         String comm = !bus.isEmpty() ? bus : inferCommBus(drvName, realPath, busTag);
@@ -1968,8 +2085,23 @@ public final class PowerCollector {
             role = "Convertisseur Boost (Écran)";
             key = "disp_" + comm;
             model = prettifyChipName(drvName, "");
+        } else if (low.equals("qti_battery_charger") || low.equals("pmic_glink")) {
+            if (!hasRole(out, "PMIC Chargeur (Buck)")) {
+                out.put("chg_glink", new TelemetrySnapshot.ChipInfo("PMIC Chargeur (Buck)",
+                        "Qualcomm PMIC GLINK Charger", drvName + " • Bus GLINK / SPMI"));
+            }
+            if (!hasRole(out, "Fuel Gauge (Jauge)")) {
+                out.put("fg_glink", new TelemetrySnapshot.ChipInfo("Fuel Gauge (Jauge)",
+                        "Qualcomm QBG Fuel Gauge", "qti_battery_charger • Bus GLINK / SPMI"));
+            }
+            return;
+        } else if (low.equals("ucsi_glink")) {
+            role = "Contrôleur USB-C / PD";
+            key = "tcpc_ucsi";
+            model = "Qualcomm UCSI USB-C / PD";
+            comm = "Bus GLINK / SPMI";
         } else if (low.contains("exynos-dsim") || low.contains("drmdsim") || low.contains("mdss-dsi")
-                || low.contains("mtk_disp") || low.contains("sprd-dpu")) {
+                || low.contains("msm-dsi") || low.contains("mtk_disp") || low.contains("sprd-dpu")) {
             role = "Convertisseur Boost (Écran)";
             key = "disp_dsi";
             model = low.contains("exynos") || low.contains("drmdsim") ? "Contrôleur OLED MIPI-DSI" : "Contrôleur Écran MIPI-DSI";
@@ -2010,6 +2142,8 @@ public final class PowerCollector {
                 String base;
                 if ("Spreadtrum".equalsIgnoreCase(m) || chipName.toLowerCase(Locale.US).startsWith("unisoc")) {
                     base = "Unisoc Tiger " + s;
+                } else if ("QTI".equalsIgnoreCase(m) || "Qualcomm".equalsIgnoreCase(m)) {
+                    base = s.toUpperCase(Locale.US).startsWith("SM") ? ("Qualcomm Snapdragon (" + s + ")") : ("Qualcomm " + s);
                 } else if (m != null && !m.isEmpty() && !"unknown".equalsIgnoreCase(m)
                         && !s.toLowerCase(Locale.US).contains(m.toLowerCase(Locale.US))) {
                     base = m + " " + s;
@@ -2093,6 +2227,24 @@ public final class PowerCollector {
             } else if (snap.gpuCurMhz > 0 && maxMhz > 0) {
                 snap.gpuLoadPct = Math.max(0, Math.min(100, (snap.gpuCurMhz * 100) / maxMhz));
                 snap.gpuLoadEstimated = true;
+            }
+            return;
+        }
+        // Qualcomm KGSL gpubusy ("<busy> <total>|<max_gpuclk>") when clock_mhz is SELinux-blocked!
+        String kb = extra.get("GPU_KGSL_BUSY");
+        if (kb != null && !kb.isEmpty()) {
+            String[] p = kb.split("\\|", -1);
+            String[] bt = p[0].trim().split("\\s+");
+            if (bt.length >= 2) {
+                long busy = parseLong(bt[0], -1);
+                long total = parseLong(bt[1], -1);
+                if (busy >= 0 && total > 0) {
+                    snap.gpuLoadPct = (int) Math.max(0L, Math.min(100L, (busy * 100L + total / 2L) / total));
+                    snap.gpuLoadEstimated = false;
+                } else if (busy == 0 && total == 0) {
+                    snap.gpuLoadPct = 0;
+                    snap.gpuLoadEstimated = false;
+                }
             }
             return;
         }

@@ -399,6 +399,21 @@ public final class SubsystemEstimator {
         return 0;
     }
 
+    public static int readDirectKgslBusyPct() {
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader("/sys/class/kgsl/kgsl-3d0/gpubusy"), 64)) {
+            String line = br.readLine();
+            if (line == null) return -1;
+            String[] p = line.trim().split("\\s+");
+            if (p.length >= 2) {
+                long busy = Long.parseLong(p[0]);
+                long total = Long.parseLong(p[1]);
+                if (busy >= 0 && total > 0) return (int) Math.max(0L, Math.min(100L, (busy * 100L + total / 2L) / total));
+                if (busy == 0 && total == 0) return 0;
+            }
+        } catch (Throwable ignored) {}
+        return -1;
+    }
+
     private static int normalizeGpuMhz(long raw) {
         if (raw <= 0L) return 0;
         if (raw > 10_000_000L) return (int) ((raw + 500_000L) / 1_000_000L);

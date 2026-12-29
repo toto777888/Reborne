@@ -269,6 +269,8 @@ public final class AdbServer {
         scanBoundDrivers(sb, "/sys/bus/i2c/drivers", "i2c");
         scanBoundDrivers(sb, "/sys/bus/platform/drivers", "plat");
         scanBoundDrivers(sb, "/sys/bus/spmi/drivers", "spmi");
+        if (new File("/sys/class/qcom-battery/charge_pump_enable").exists()) sb.append("@QCOM_BAT:pump\n");
+        if (new File("/sys/class/qcom-battery/wls_en").exists() || new File("/sys/class/power_supply/wireless").exists()) sb.append("@QCOM_BAT:wls\n");
         File[] bls = new File("/sys/class/backlight").listFiles();
         if (bls != null && bls.length > 0) {
             String bp = "";
@@ -288,6 +290,10 @@ public final class AdbServer {
             if (!isPowerDriverName(low)) continue;
             File[] children = drv.listFiles();
             if (children == null) continue;
+            boolean multiChild = low.equals("qcom-spmi-gpio") || low.equals("spmi-temp-alarm")
+                    || low.equals("bcl_pmic5") || low.equals("qpnp-amoled-regulator")
+                    || low.equals("rtc-pm8xxx") || low.equals("qcom-spmi-adc5");
+            int emitted = 0;
             for (File ch : children) {
                 String cn = ch.getName();
                 if ("bind".equals(cn) || "unbind".equals(cn) || "uevent".equals(cn) || "module".equals(cn)) continue;
@@ -296,7 +302,8 @@ public final class AdbServer {
                 try { real = ch.getCanonicalPath(); } catch (Throwable ignored) {}
                 sb.append("@DRV:").append(busTag).append('|').append(dn).append('|').append(cn)
                         .append('|').append(real).append('\n');
-                break;
+                emitted++;
+                if (!multiChild || emitted >= 8) break;
             }
         }
     }
@@ -326,7 +333,11 @@ public final class AdbServer {
                 || low.contains("pm8550") || low.contains("pm8450") || low.contains("pm8350")
                 || low.contains("pmk8350") || low.contains("wled") || low.contains("oled")
                 || low.contains("max77826") || low.contains("exynos-dsim") || low.contains("drmdsim")
-                || low.contains("mdss-dsi") || low.contains("mtk_disp") || low.contains("sprd-dpu");
+                || low.contains("mdss-dsi") || low.contains("mtk_disp") || low.contains("sprd-dpu")
+                || low.contains("msm-dsi") || low.contains("ucsi") || low.equals("pmic_glink")
+                || low.equals("qti_battery_charger") || low.equals("qcom-spmi-gpio")
+                || low.equals("spmi-temp-alarm") || low.equals("bcl_pmic5") || low.equals("rtc-pm8xxx")
+                || low.equals("qcom-spmi-adc5") || low.contains("amoled");
     }
 
     private static String resolveDtChipFromPath(String path) {
@@ -448,6 +459,7 @@ public final class AdbServer {
                 }
             }
             File kgslClk = new File("/sys/class/kgsl/kgsl-3d0/clock_mhz");
+            File kgslBusy = new File("/sys/class/kgsl/kgsl-3d0/gpubusy");
             File maliCur = new File("/sys/class/misc/mali0/device/cur_freq");
             File exyGpu = new File("/sys/kernel/gpu/gpu_clock");
             if (kgslClk.canRead()) {
@@ -455,6 +467,10 @@ public final class AdbServer {
                         .append(readFirstLineLocked(kgslClk)).append('|')
                         .append(readFirstLineLocked(new File("/sys/class/kgsl/kgsl-3d0/max_clock_mhz"))).append('|')
                         .append(readFirstLineLocked(new File("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage"))).append('\n');
+            } else if (kgslBusy.canRead()) {
+                sharedSb.append("@GPU_KGSL_BUSY:")
+                        .append(readFirstLineLocked(kgslBusy)).append('|')
+                        .append(readFirstLineLocked(new File("/sys/class/kgsl/kgsl-3d0/max_gpuclk"))).append('\n');
             } else if (maliCur.canRead()) {
                 File mDir = maliCur.getParentFile();
                 String u = readFirstLineLocked(new File(mDir, "utilization"));
