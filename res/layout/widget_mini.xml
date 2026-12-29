@@ -63,7 +63,7 @@
         android:layout_marginTop="2dp"
         android:singleLine="true"
         android:ellipsize="end"
-        android:text="Touchez pour actualiser"
+        android:text="--"
         android:textColor="#94A3B8"
         android:textSize="10sp"
         android:typeface="monospace" />

@@ -1,5 +1,5 @@
-// Reborne Pure-ASM HD Native UI Engine — Tab 1 (Conso & Historique) & Settings Modal (AArch64)
-// Exact visual fidelity to the original Reborne design at 1080p HD with 8-bit anti-aliased Roboto & SDF shapes.
+// Reborne Pure-ASM HD Native UI Engine — Tab 1 (Usage & History) & Settings Modal (AArch64)
+// 1080p HD direct ANativeWindow rendering with 8-bit anti-aliased Roboto & SDF shapes.
 
 .text
 .align 4
@@ -142,7 +142,7 @@ render_tab1:
     ldr     x23, [x22, #0]              // tel[0] flags
 
     // ========================================================================
-    // CARD 1: CONSO TEMPS RÉEL PAR COMPOSANT (exact match to reborn_v3_tab1.png)
+    // CARD 1: CONSO TEMPS RÉEL PAR COMPOSANT / REAL-TIME POWER BY COMPONENT
     // ========================================================================
     mov     w0, #36
     mov     w1, w20
@@ -1038,7 +1038,7 @@ render_tab1:
     bl      ui_text
 
 .Lt1_m0_plot:
-    // If single point -> draw 3 crisp AA dots like reborn_v3_tab1_bot.png!
+    // If single point -> draw 3 crisp AA dots
     cmp     w26, #1
     bne     .Lt1_m0_segs
     ldr     w9, [x27, #0]
@@ -1820,7 +1820,7 @@ render_tab1:
     add     w20, w20, #820
 
     // ========================================================================
-    // CARD 3: APPLICATIONS & BILAN CUMULÉ (exact match to reborn_v3_tab1_bot.png)
+    // CARD 3: APPLICATIONS & BILAN CUMULÉ / APPS & CUMULATIVE DRAIN
     // ========================================================================
     adrp    x9, g_c_scnt
     ldr     w24, [x9, :lo12:g_c_scnt]

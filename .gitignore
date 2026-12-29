@@ -1,10 +1,27 @@
+# Build outputs
 build/
 *.apk
+*.aab
 *.idsig
 *.zip
-*.keystore
 *.o
 *.so
 *.class
 *.dex
+
+# Signing keys & local secrets
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+local.properties
+
+# Editor & OS files
+.idea/
+.vscode/
+*.iml
+*.swp
+*~
 .DS_Store
+Thumbs.db

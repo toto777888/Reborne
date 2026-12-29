@@ -2,11 +2,29 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
-BT="$SDK/build-tools/36.0.0"
-PLATFORM="$SDK/platforms/android-35/android.jar"
-NDK_BIN="$SDK/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin"
-NDK_LIB="$SDK/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib"
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+
+# Auto-detect newest installed Android build-tools, platform (API >= 34), and NDK (overridable via env)
+BT="${ANDROID_BUILD_TOOLS:-$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -n1)}"
+PLATFORM="${ANDROID_PLATFORM:-$(ls -d "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n1)}"
+NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n1)}"
+
+if [ -z "$BT" ] || [ ! -x "$BT/aapt2" ]; then
+    echo "ERROR: Android build-tools not found under $SDK/build-tools (set ANDROID_HOME or ANDROID_BUILD_TOOLS)." >&2
+    exit 1
+fi
+if [ -z "$PLATFORM" ] || [ ! -f "$PLATFORM" ]; then
+    echo "ERROR: Android platform android.jar not found under $SDK/platforms (set ANDROID_PLATFORM)." >&2
+    exit 1
+fi
+if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR/toolchains/llvm/prebuilt" ]; then
+    echo "ERROR: Android NDK not found under $SDK/ndk (set ANDROID_NDK_HOME)." >&2
+    exit 1
+fi
+
+HOST_TAG="$(ls "$NDK_DIR/toolchains/llvm/prebuilt" | head -n1)"
+NDK_BIN="$NDK_DIR/toolchains/llvm/prebuilt/$HOST_TAG/bin"
+NDK_LIB="$NDK_DIR/toolchains/llvm/prebuilt/$HOST_TAG/sysroot/usr/lib"
 BUILD="$ROOT/build"
 
 rm -rf "$BUILD"
@@ -67,7 +85,7 @@ cp "$BUILD/apk/classes.dex" "$BUILD/pkg/"
 cp -r "$BUILD/apk/lib" "$BUILD/pkg/"
 (
     cd "$BUILD/pkg"
-    # Pack compressed entries + resources.arsc FIRST (~64.6 KB total), then append stored .so LAST so it lands right at 64 KB (0x10000) with <1 KB padding!
+    # Pack compressed entries FIRST, then stored resources.arsc & libreborn.so LAST for clean 16 KB page alignment
     7z a -bd -tzip -mx=9 -mfb=258 -mpass=15 "$BUILD/unaligned.apk" AndroidManifest.xml classes.dex res >/dev/null
     python3 -c 'import zipfile; z=zipfile.ZipFile("'"$BUILD/unaligned.apk"'","a"); z.write("resources.arsc",compress_type=zipfile.ZIP_STORED); z.write("lib/arm64-v8a/libreborn.so",compress_type=zipfile.ZIP_STORED); z.close()'
 )
@@ -75,17 +93,20 @@ cp -r "$BUILD/apk/lib" "$BUILD/pkg/"
 "$BT/zipalign" -P 16 -f 4 "$BUILD/unaligned.apk" "$BUILD/aligned.apk"
 
 echo "[6/6] Signing reborne.apk (APK Sig v2 only — API 26+)..."
-KEYSTORE="$ROOT/reborn-debug.keystore"
+KEYSTORE="${KEYSTORE:-$ROOT/reborn-debug.keystore}"
+KEY_ALIAS="${KEY_ALIAS:-reborn}"
+KEYSTORE_PASS="${KEYSTORE_PASS:-reborn123}"
+KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
 if [ ! -f "$KEYSTORE" ]; then
-    keytool -genkeypair -v -keystore "$KEYSTORE" -storepass reborn123 -keypass reborn123 \
-        -alias reborn -keyalg RSA -keysize 2048 -validity 10000 \
+    keytool -genkeypair -v -keystore "$KEYSTORE" -storepass "$KEYSTORE_PASS" -keypass "$KEY_PASS" \
+        -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
         -dname "CN=Reborne, OU=Power, O=Reborne, L=Local, ST=Local, C=FR" >/dev/null 2>&1
 fi
-"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:reborn123 --key-pass pass:reborn123 \
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass "pass:$KEYSTORE_PASS" --key-pass "pass:$KEY_PASS" \
     --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false \
     --out "$ROOT/reborne.apk" "$BUILD/aligned.apk"
 "$BT/apksigner" verify "$ROOT/reborne.apk"
-rm -f "$ROOT/reborn.apk"
+rm -f "$ROOT/reborne.apk.idsig"
 
 ls -lh "$ROOT/reborne.apk" "$BUILD/apk/classes.dex" "$BUILD/apk/lib/arm64-v8a/libreborn.so"
 echo "DONE: $ROOT/reborne.apk"

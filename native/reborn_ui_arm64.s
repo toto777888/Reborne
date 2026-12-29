@@ -1,6 +1,6 @@
 // Reborne Pure-ASM HD Native UI Engine — Core, Lifecycle, Touch, Header & Tab 0 (AArch64)
 // 1080p HD direct ANativeWindow RGBA_8888 rendering with 8-bit anti-aliased Roboto & SDF shapes.
-// Exact visual fidelity to the original Reborne design — zero Java Views, zero Skia, zero EGL/GL.
+// Zero Java Views, zero Skia, zero EGL/GL.
 
 .text
 .align 4
@@ -5978,7 +5978,7 @@ render_tab0:
     blt     .Lt0_ci1
     sub     w12, w12, #90
 .Lt0_ci1:
-    // X coords: 152 + (90 - cnt + i) * 848 / 89 (right-aligned live chart just like reborn_final_bottom.png!)
+    // X coords: 152 + (90 - cnt + i) * 848 / 89 (right-aligned live chart)
     mov     w13, #90
     sub     w13, w13, w25
     add     w13, w13, w9                // slot1
@@ -6088,7 +6088,7 @@ render_tab0:
     add     w20, w20, #464
 
     // ========================================================================
-    // CARD 5: PROTOCOLES NÉGOCIÉS (exact match to pixel_thermal_tilde.png)
+    // CARD 5: PROTOCOLES NÉGOCIÉS / NEGOTIATED PROTOCOLS
     // ========================================================================
     // Pre-measure wrapped pill rows from str[5] (pipe-separated) to size card cleanly
     mov     w0, #5
@@ -6254,7 +6254,7 @@ render_tab0:
     add     w20, w20, #28
 
     // ========================================================================
-    // CARD 6: PUCES MATÉRIELLES & BATTERIE (exact match to pixel_thermal_tilde.png)
+    // CARD 6: PUCES MATÉRIELLES & BATTERIE / HARDWARE CHIPS & BATTERY
     // ========================================================================
     mov     w0, #13
     bl      get_str
