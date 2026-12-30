@@ -1,7 +1,7 @@
 Première version publique (v1.0.0) :
-• Interface native HD 1080p en pur ASM AArch64 (~141 Ko, alignée 16 Ko)
-• Schéma de flux PCB temps réel adaptatif et complet avec rendements et pertes
-• Détection matérielle multi-plateforme (puces, bus, GPU, rétroéclairage, ThermalHAL)
+• Interface HD 1080p en pur ASM AArch64 (~141 Ko, alignée 16 Ko)
+• Schéma de flux PCB temps réel avec rendements et pertes par puce
+• Détection matérielle universelle (puces, bus, GPU, écran, ThermalHAL)
 • Répartition 8 composants & historique binaire 24 o/min sur 7 jours
-• Mode paysage/tablette 2 colonnes plein écran & paramètres en 2 colonnes
-• Overlay flottant, notification, widgets 2×1 et 4×1, thème AMOLED, FR/EN
+• Mode paysage/tablette 2 colonnes & paramètres sur 2 colonnes
+• Overlay flottant, notification, widgets 2×1 & 4×1, AMOLED, FR/EN
