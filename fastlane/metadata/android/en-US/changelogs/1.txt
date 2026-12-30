@@ -1,0 +1,7 @@
+Initial public release (v1.0.0):
+• Pure AArch64 ASM 1080p HD native UI (~141 KB APK, 16 KB page-aligned)
+• Live adaptive & full-PCB power flow schematic with per-converter efficiency & losses
+• Universal multi-hardware IC, GPU, display backlight & ThermalHAL discovery
+• Real-time 8-component breakdown & 24 B/min 7-day binary ring-buffer history
+• True 2-column responsive landscape/tablet dashboard & 2-column Settings modal
+• Floating HUD overlay, persistent notification, 2×1 & 4×1 widgets, AMOLED theme, EN/FR

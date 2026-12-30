@@ -3,11 +3,17 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+UNSIGNED="${UNSIGNED:-0}"
+for arg in "$@"; do
+    case "$arg" in
+        --unsigned) UNSIGNED=1 ;;
+    esac
+done
 
 # Auto-detect newest installed Android build-tools, platform (API >= 34), and NDK (overridable via env)
 BT="${ANDROID_BUILD_TOOLS:-$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -n1)}"
 PLATFORM="${ANDROID_PLATFORM:-$(ls -d "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -n1)}"
-NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n1)}"
+NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-${NDK_HOME:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n1)}}}"
 
 if [ -z "$BT" ] || [ ! -x "$BT/aapt2" ]; then
     echo "ERROR: Android build-tools not found under $SDK/build-tools (set ANDROID_HOME or ANDROID_BUILD_TOOLS)." >&2
@@ -69,11 +75,11 @@ echo "[2/6] Compiling & optimizing resources with aapt2..."
     "$BUILD/base.apk"
 
 echo "[3/6] Compiling stripped Java bytecode (-g:none, Java 11 -> minSdk 26)..."
-find "$ROOT/src" "$BUILD/gen" -name "*.java" > "$BUILD/sources.txt"
+find "$ROOT/src" "$BUILD/gen" -name "*.java" | LC_ALL=C sort > "$BUILD/sources.txt"
 javac -g:none --release 11 -classpath "$PLATFORM" -d "$BUILD/classes" @"$BUILD/sources.txt"
 
 echo "[4/6] Shrinking & optimizing bytecode to DEX with R8..."
-find "$BUILD/classes" -name "*.class" > "$BUILD/classes.txt"
+find "$BUILD/classes" -name "*.class" | LC_ALL=C sort > "$BUILD/classes.txt"
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 \
     --release --min-api 26 --lib "$PLATFORM" \
     --pg-conf "$ROOT/proguard-rules.pro" \
@@ -85,25 +91,43 @@ cp "$BUILD/apk/classes.dex" "$BUILD/pkg/"
 cp -r "$BUILD/apk/lib" "$BUILD/pkg/"
 (
     cd "$BUILD/pkg"
-    7z a -bd -tzip -mx=9 -mfb=258 -mpass=15 -mtc=off "$BUILD/comp.zip" AndroidManifest.xml classes.dex res >/dev/null
-    python3 - "$BUILD/comp.zip" "$BUILD/unaligned.apk" << 'PYEOF'
+    COMP_ZIP=""
+    if command -v 7z >/dev/null 2>&1; then
+        7z a -bd -tzip -mx=9 -mfb=258 -mpass=15 -mtc=off "$BUILD/comp.zip" AndroidManifest.xml classes.dex res >/dev/null
+        COMP_ZIP="$BUILD/comp.zip"
+    fi
+    python3 - "$COMP_ZIP" "$BUILD/unaligned.apk" << 'PYEOF'
 import os, struct, sys, zipfile, zlib
 
 comp_path, out_path = sys.argv[1], sys.argv[2]
 entries = []  # (name, method, flags, crc, comp_sz, uncomp_sz, raw_bytes, align)
 
-with open(comp_path, "rb") as f:
-    raw = f.read()
-with zipfile.ZipFile(comp_path, "r") as z:
-    for info in z.infolist():
-        if info.is_dir():
-            continue
-        off = info.header_offset
-        nlen, elen = struct.unpack_from("<HH", raw, off + 26)
-        doff = off + 30 + nlen + elen
-        payload = raw[doff : doff + info.compress_size]
-        entries.append((info.filename, info.compress_type, info.flag_bits & ~0x8, info.CRC,
-                        info.compress_size, info.file_size, payload, 1))
+if comp_path:
+    with open(comp_path, "rb") as f:
+        raw = f.read()
+    with zipfile.ZipFile(comp_path, "r") as z:
+        for info in z.infolist():
+            if info.is_dir():
+                continue
+            off = info.header_offset
+            nlen, elen = struct.unpack_from("<HH", raw, off + 26)
+            doff = off + 30 + nlen + elen
+            payload = raw[doff : doff + info.compress_size]
+            entries.append((info.filename, info.compress_type, info.flag_bits & ~0x8, info.CRC,
+                            info.compress_size, info.file_size, payload, 1))
+else:
+    # Pure-Python deterministic deflate fallback (zero external apt dependencies for F-Droid buildserver)
+    files = ["AndroidManifest.xml", "classes.dex"]
+    for r, _, fs in os.walk("res"):
+        for fn in fs:
+            files.append(os.path.join(r, fn).replace("\\", "/"))
+    for fn in sorted(files):
+        data = open(fn, "rb").read()
+        c = zlib.compressobj(9, zlib.DEFLATED, -15)
+        payload = c.compress(data) + c.flush()
+        entries.append((fn, 8, 2, zlib.crc32(data) & 0xffffffff, len(payload), len(data), payload, 1))
+
+entries.sort(key=lambda e: e[0])
 
 for stored_name, align in [("resources.arsc", 4)]:
     data = open(stored_name, "rb").read()
@@ -162,7 +186,15 @@ with open(out_path, "wb") as out:
 PYEOF
 )
 
-"$BT/zipalign" -P 16 -f 4 "$BUILD/unaligned.apk" "$BUILD/aligned.apk"
+"$BT/zipalign" -P 16 -f 4 "$BUILD/unaligned.apk" "$BUILD/reborne-unsigned.apk"
+"$BT/zipalign" -c -P 16 4 "$BUILD/reborne-unsigned.apk"
+
+if [ "$UNSIGNED" = "1" ]; then
+    echo "[6/6] Skipping signing (UNSIGNED=1 — F-Droid buildserver mode)..."
+    ls -lh "$BUILD/reborne-unsigned.apk" "$BUILD/apk/classes.dex" "$BUILD/apk/lib/arm64-v8a/libreborne.so"
+    echo "DONE (unsigned): $BUILD/reborne-unsigned.apk"
+    exit 0
+fi
 
 echo "[6/6] Signing reborne.apk (APK Sig v2 only — API 26+)..."
 KEYSTORE="${KEYSTORE:-$ROOT/reborne-debug.keystore}"
@@ -176,7 +208,7 @@ if [ ! -f "$KEYSTORE" ]; then
 fi
 "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass "pass:$KEYSTORE_PASS" --key-pass "pass:$KEY_PASS" \
     --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false \
-    --out "$ROOT/reborne.apk" "$BUILD/aligned.apk"
+    --out "$ROOT/reborne.apk" "$BUILD/reborne-unsigned.apk"
 "$BT/apksigner" verify "$ROOT/reborne.apk"
 "$BT/zipalign" -c -P 16 4 "$ROOT/reborne.apk"
 rm -f "$ROOT/reborne.apk.idsig"

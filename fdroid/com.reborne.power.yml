@@ -1,0 +1,31 @@
+# Ready-to-submit F-Droid metadata recipe for gitlab.com/fdroid/fdroiddata
+# Place at: metadata/com.reborne.power.yml in your fdroiddata fork and open a Merge Request.
+
+Categories:
+  - System
+License: GPL-3.0-or-later
+AuthorName: Reborne Contributors
+WebSite: https://github.com/toto777888/Reborne
+SourceCode: https://github.com/toto777888/Reborne
+IssueTracker: https://github.com/toto777888/Reborne/issues
+Changelog: https://github.com/toto777888/Reborne/releases
+
+AutoName: Reborne
+
+RepoType: git
+Repo: https://github.com/toto777888/Reborne.git
+
+Builds:
+  - versionName: 1.0.0
+    versionCode: 1
+    commit: v1.0.0
+    ndk: r27c
+    output: build/reborne-unsigned.apk
+    build:
+      - UNSIGNED=1 ANDROID_NDK_HOME=$$NDK$$ ./build.sh
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+UpdateCheckData: AndroidManifest.xml|android:versionCode="(\d+)"|.|android:versionName="([^"]+)"
+CurrentVersion: 1.0.0
+CurrentVersionCode: 1

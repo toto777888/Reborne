@@ -7,6 +7,7 @@
   <img src="https://img.shields.io/badge/Native_UI-AArch64_ASM-10B981?style=flat-square" alt="AArch64 ASM" />
   <img src="https://img.shields.io/badge/Android-8.0%2B_(API_26%E2%80%9335)-A855F7?style=flat-square" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Page_Alignment-16_KB_Ready-F59E0B?style=flat-square" alt="16 KB Page Aligned" />
+  <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-10B981?style=flat-square" alt="GPL-3.0-or-later" />
   <img src="https://img.shields.io/badge/Languages-English_%7C_Fran%C3%A7ais-3B82F6?style=flat-square" alt="English and French" />
 </p>
 
@@ -117,9 +118,13 @@ Reborne renders its interface straight into an `ANativeWindow` (`RGBA_8888`) usi
 ```text
 .
 ├── AndroidManifest.xml                # App manifest (minSdk 26, targetSdk 35, zero-extract .so)
-├── build.sh                           # Standalone build pipeline (clang/lld + aapt2 + javac + R8 + 16KB packer)
+├── LICENSE                            # GNU GPL-3.0-or-later license
+├── build.sh                           # Standalone reproducible build script (--unsigned for F-Droid)
 ├── proguard-rules.pro                 # R8 shrinking & obfuscation rules
 ├── docs/                              # Vector SVG visuals for README
+├── fastlane/metadata/android/         # F-Droid & Fastlane store listings (en-US, fr-FR, icon & screenshots)
+├── fdroid/com.reborne.power.yml       # Ready-to-submit official F-Droid (fdroiddata) build recipe
+├── .github/workflows/release.yml      # Automated GitHub Releases APK builder on v* tags
 ├── native/
 │   ├── reborne_arm64.s                # Pure AArch64 core: sysfs I/O, physics engine, mmap history, power model
 │   ├── reborne_font_arm64.s           # 8-bit AA Roboto blitter & SDF/NEON graphics primitives
@@ -157,6 +162,18 @@ Reborne renders its interface straight into an `ANativeWindow` (`RGBA_8888`) usi
 
 ---
 
-### 🤝 Contributing & Feedback
+### 📦 F-Droid & Releases
+
+Reborne is 100% free and open-source software (**GPL-3.0-or-later**) with zero proprietary libraries, zero trackers, zero ads, and zero `INTERNET` permission:
+- **Reproducible source build** (`UNSIGNED=1 ./build.sh` — works without `7z` or Gradle)
+- **Fastlane metadata** included under `fastlane/metadata/android/` (`en-US` & `fr-FR`)
+- **Official F-Droid recipe** ready in [`fdroid/com.reborne.power.yml`](fdroid/com.reborne.power.yml)
+- **GitHub Releases** automated via [`.github/workflows/release.yml`](.github/workflows/release.yml) on every `v*` tag (compatible with **IzzyOnDroid**)
+
+---
+
+### 🤝 Contributing & License
 
 Found a new PMIC, charge pump, Qi controller, or GPU sysfs layout on your device? Issues and pull requests are welcome at [github.com/toto777888/Reborne](https://github.com/toto777888/Reborne)!
+
+Licensed under the **GNU General Public License v3.0 or later** — see [`LICENSE`](LICENSE) for details.

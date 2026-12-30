@@ -1,0 +1,12 @@
+Reborne est un moniteur de télémétrie électrique et de routage matériel ultra-léger (~141 Ko) dont l'interface HD 1080p est entièrement écrite en assembleur AArch64 natif — sans bibliothèque tierce, sans Java Views, sans Skia, sans EGL/OpenGL et sans permission Internet.
+
+Fonctionnalités principales :
+• Schéma de flux d'énergie & routage PCB en direct : visualise l'entrée USB-C / Qi sans-fil, le Buck NVDC, la pompe de charge directe 2:1 (PPS), le BATT-FET, le PMIC principal (V_SYS), la batterie / Fuel Gauge, le Buck CPU DVFS, le Boost écran et le SoC CPU/GPU.
+• Mesures entrée, sortie & rendement : tension/courant/puissance VBUS, résistance câble+borne, tension/OCV batterie, vitesse de charge et temps restant, résistance interne cellule, pertes séparées Buck/Pompe et marqueurs d'estimation (~) transparents.
+• Détection réelle du bridage : distingue les vrais bridages (chute VBUS, AICL matériel, ThermalHAL) de la fin de charge CV normale.
+• Détection universelle des puces & bus : identifie TCPC, PMIC chargeurs, pompes 2:1, récepteurs Qi, jauges, bucks CPU et boosters d'écran avec leur bus (I2C, SPMI, SPI, MIPI-DSI) et leurs températures.
+• Modèle 8 composants & historique 7 jours : répartition temps réel (Écran, CPU, Modem, Wi-Fi, Bluetooth, NFC, GPS, GPU/SoC) et ring-buffer binaire 24 o/min (240 Ko max) lu en ASM sur 1H / 6H / 24H / 7J.
+• Dashboard adaptatif 2 colonnes : bascule automatiquement en affichage 2 colonnes plein écran en paysage, sur tablette et sur pliable.
+• Outils intégrés : overlay flottant (opacité 20%–100%), notification permanente, widgets 2×1 et 4×1, thème AMOLED pur (#000000), français et anglais.
+
+Fonctionne directement via les API Android standard, et débloque les capteurs sysfs/ThermalHAL complets via Root (UID 0), démon ADB autonome (UID 2000) ou Shizuku.

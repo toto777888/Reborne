@@ -1,0 +1,12 @@
+Reborne is an ultra-lightweight (~141 KB) Android power telemetry and hardware energy-flow monitor with a 1080p HD interface written directly in AArch64 Assembly — zero third-party SDKs, zero Java Views, zero Skia, zero EGL/OpenGL, and zero Internet permission.
+
+Key features:
+• Live PCB Energy Flow & Routing: visualizes USB-C / Qi wireless input, NVDC Buck, 2:1 Direct PPS Charge Pump, BATT-FET, Main PMIC (V_SYS), Fuel Gauge / Battery, CPU DVFS Buck, Display Boost, and SoC CPU/GPU in real time.
+• Input, Output & Efficiency Diagnostics: live VBUS voltage/current/power, cable+charger resistance, battery voltage/OCV, charge rate & ETA, cell internal resistance, per-converter loss split, and honest (~) estimation markers.
+• Real Throttling Detection: separates true charger, cable, AICL, and ThermalHAL throttling from normal end-of-charge CV battery tapering.
+• Hardware Chip & Bus Discovery: detects TCPC, charger PMICs, 2:1 pumps, Qi receivers, fuel gauges, CPU bucks, and display boosters with their communication bus (I2C, SPMI, SPI, MIPI-DSI) and live temperatures.
+• 8-Component Power Model & 7-Day Binary History: real-time Screen, CPU, Modem, Wi-Fi, Bluetooth, NFC, GPS, and GPU/SoC breakdown plus a 24 B/min zero-copy mmap ring buffer (max 240 KB) across 1H / 6H / 24H / 7D windows.
+• Adaptive 2-Column Landscape Dashboard: automatically switches to a full-width 2-column layout on landscape phones, tablets, and foldables.
+• Companion Tools: floating HUD overlay (20%–100% opacity), persistent notification, 2×1 and 4×1 home screen widgets, pure #000000 AMOLED theme, and English / French UI.
+
+Works out of the box with standard Android APIs, and unlocks deeper hardware sysfs & ThermalHAL telemetry automatically via Root (UID 0), standalone ADB daemon (UID 2000), or Shizuku.
