@@ -516,6 +516,8 @@ public final class AdbServer {
             }
             String gpuTmu = readFirstLineLocked(new File("/sys/kernel/gpu/gpu_tmu"));
             if (!gpuTmu.isEmpty()) sharedSb.append("@GPU_TMU:").append(gpuTmu).append('\n');
+            String secApT = readFirstLineLocked(new File("/sys/devices/virtual/sec/sec-ap-thermistor/temperature"));
+            if (!secApT.isEmpty()) sharedSb.append("@CPU_SEC_T:").append(secApT).append('\n');
             String ged = readFirstLineLocked(new File("/sys/kernel/ged/hal/gpu_utilization"));
             if (!ged.isEmpty()) sharedSb.append("@GPU_GED:").append(ged).append('\n');
             // Refresh official ThermalHAL cooling devices & hot sensors asynchronously every 4s (0ms live latency!)

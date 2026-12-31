@@ -63,6 +63,7 @@ public final class PowerCollector {
             "elif [ -r /sys/kernel/gpu/gpu_clock ];then echo \"@GPU_H:$(h /sys/kernel/gpu/gpu_clock)|$(h /sys/kernel/gpu/gpu_max_clock)|$(h /sys/kernel/gpu/gpu_busy)|$(h /sys/kernel/gpu/gpu_min_clock)\";" +
             "else for g in /sys/class/devfreq/*gpu* /sys/class/devfreq/*g3d* /sys/class/devfreq/*mali* /sys/class/devfreq/*pvr* /sys/class/devfreq/*rgx* /sys/class/devfreq/*gpufreq* /sys/devices/platform/*mali*;do [ -r \"$g/cur_freq\" ]||continue;u=$(h \"$g/device/utilization\");[ -z \"$u\" ]&&u=$(h \"$g/utilization\");[ -z \"$u\" ]&&u=$(h \"$g/gpu_busy_percentage\");echo \"@GPU_H:$(h \"$g/cur_freq\")|$(h \"$g/max_freq\")|$u|$(h \"$g/min_freq\")\";gt \"$g\";break;done;fi;" +
             "[ -r /sys/kernel/gpu/gpu_tmu ]&&echo \"@GPU_TMU:$(h /sys/kernel/gpu/gpu_tmu)\";" +
+            "[ -r /sys/devices/virtual/sec/sec-ap-thermistor/temperature ]&&echo \"@CPU_SEC_T:$(h /sys/devices/virtual/sec/sec-ap-thermistor/temperature)\";" +
             "[ -r /sys/kernel/ged/hal/gpu_utilization ]&&echo \"@GPU_GED:$(h /sys/kernel/ged/hal/gpu_utilization)\";" +
             "echo " + MARKER + ";" +
             "elif [ \"$c\" = T ];then " +
@@ -801,6 +802,10 @@ public final class PowerCollector {
             snap.tempPmicC = chgT / 10f;
             anyRead = true;
         }
+        long secApT = NativeCore.readSysfsLong("/sys/devices/virtual/sec/sec-ap-thermistor/temperature");
+        if (secApT != NativeCore.SYSFS_ERR && secApT > 50 && secApT < 1200) {
+            snap.tempCpuC = secApT / 10f;
+        }
         long uaNow = NativeCore.readSysfsLong("/sys/class/power_supply/battery/batt_current_ua_now");
         long uaAvg = NativeCore.readSysfsLong("/sys/class/power_supply/battery/batt_current_ua_avg");
         if (uaNow != NativeCore.SYSFS_ERR && Math.abs(uaNow) >= 1_000L) {
@@ -1255,6 +1260,11 @@ public final class PowerCollector {
                     if (v > 5f && v < 140f) snap.tempGpuC = v;
                 } catch (Throwable ignored) {}
             }
+        }
+        // Samsung AP/CPU thermistor fallback (/sys/devices/virtual/sec/sec-ap-thermistor/temperature in 0.1°C)
+        if (Float.isNaN(snap.tempCpuC) && extra != null) {
+            long ct = parseLong(extra.get("CPU_SEC_T"), Long.MIN_VALUE);
+            if (ct > 50 && ct < 1200) snap.tempCpuC = ct / 10f;
         }
     }
 
@@ -1905,6 +1915,12 @@ public final class PowerCollector {
             if (bls != null && bls.length > 0) {
                 bn = bls[0].getName();
                 try { bp = bls[0].getCanonicalPath(); } catch (Throwable ignored) {}
+            } else if (existsNoFollow("/sys/class/backlight/panel")) {
+                bn = "panel";
+                bp = "/sys/class/backlight/panel";
+            } else if (existsNoFollow("/sys/class/backlight/panel0-backlight")) {
+                bn = "panel0-backlight";
+                bp = "/sys/class/backlight/panel0-backlight";
             }
         }
         if (bn != null && !bn.isEmpty()) {
@@ -1928,9 +1944,22 @@ public final class PowerCollector {
         }
     }
 
+    private static boolean existsNoFollow(String path) {
+        try {
+            return java.nio.file.Files.exists(java.nio.file.Paths.get(path), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        } catch (Throwable t) {
+            return new File(path).exists();
+        }
+    }
+
     private void scanLocalBus(Map<String, TelemetrySnapshot.ChipInfo> out, String dirPath, String busTag) {
         File[] drvs = new File(dirPath).listFiles();
-        if (drvs == null) return;
+        if (drvs == null) {
+            // Android 10+ SELinux blocks dir { read } (readdir) on /sys/bus/*/drivers for untrusted_app,
+            // while still permitting { search } + { getattr } on known paths! Probe bound/specific drivers cleanly.
+            probeKnownDriversNoReaddir(out, dirPath, busTag);
+            return;
+        }
         boolean isI2c = "i2c".equals(busTag);
         for (File drv : drvs) {
             String dn = drv.getName();
@@ -1950,6 +1979,63 @@ public final class PowerCollector {
                 classifyBoundDriver(out, busTag, dn, cn, rp);
                 emitted++;
                 if (!multiChild || emitted >= 8) break;
+            }
+        }
+    }
+
+    private void probeKnownDriversNoReaddir(Map<String, TelemetrySnapshot.ChipInfo> out, String dirPath, String busTag) {
+        if ("i2c".equals(busTag)) {
+            // First check bound power_supply symlinks (only exist when the physical IC actually probed!)
+            String[] knownPsys = {
+                    "s2mu106-charger", "s2mu106-fuelgauge", "s2mu106-usbpd",
+                    "s2mu005-charger", "s2mu205-charger", "sm5714-charger",
+                    "pca9468-mains", "max77759-charger", "maxfg", "gcpm",
+                    "sgm4154x_charger", "sc27xx-fgu", "mt6360_chg", "mt6375-chg"
+            };
+            for (String psy : knownPsys) {
+                if (existsNoFollow("/sys/class/power_supply/" + psy)) {
+                    classifyChip(out, psy, "/sys/bus/i2c/drivers/" + psy, psy, "");
+                }
+            }
+            // Probe exact board-specific I2C driver directories (requires only dir search + getattr)
+            String[] knownI2c = {
+                    "s2mpu08", "s2mpu09", "s2mpu10", "s2mpu11", "s2mpu12", "s2mpu13", "s2mpu14", "s2mpu15",
+                    "s2mpb02-regulator", "s2mpb03-regulator",
+                    "s2mpg10", "s2mpg11", "s2mpg12", "s2mpg13", "s2mpg14", "s2mpg15",
+                    "s2mu106", "s2mu106-fuelgauge", "usbpd-s2mu106", "s2mu005", "s2mu205", "sm5714",
+                    "s2dos05", "s2miw04",
+                    "max77759-charger", "max77759chrg", "max77759tcpc", "max1720x", "pca9468", "p9412", "p9221",
+                    "bq25980", "bq25890", "sc8551", "ln8000", "sgm4154x", "sy6970", "upm6910",
+                    "rt9467", "rt1711h", "fusb302", "ptn5110", "cw2015", "cw2217",
+                    "stwlc98", "stwlc88", "stwlc68", "cps4038", "nu1619",
+                    "mt6360", "mt6375", "mt6359", "mt6363",
+                    "fan53555", "syr827", "syr837", "ocp8137", "tps65132", "ktz8866", "lm3697"
+            };
+            for (String dn : knownI2c) {
+                File d = new File(dirPath, dn);
+                if (d.isDirectory()) {
+                    classifyBoundDriver(out, "i2c", dn, "", "/sys/bus/i2c/drivers/" + dn);
+                }
+            }
+        } else if ("plat".equals(busTag)) {
+            // Check exact bound platform symlinks (<drv>/<drv>) first, then board-specific platform drivers
+            String[] boundPlat = {
+                    "s2mpu08-regulator", "s2mpu09-regulator", "s2mpu10-regulator", "s2mpu12-regulator",
+                    "s2mpg10-regulator", "s2mpg12-regulator", "s2mpg14-regulator",
+                    "s2mu106-charger", "sc27xx-regulator", "sc27xx-fgu", "sc27xx-typec", "sc2730-fast-charger",
+                    "gpio_afc", "qti_battery_charger", "pmic_glink", "ucsi_glink", "rpmh-regulator"
+            };
+            for (String dn : boundPlat) {
+                if (existsNoFollow(dirPath + "/" + dn + "/" + dn) || new File(dirPath, dn).isDirectory()) {
+                    classifyBoundDriver(out, "plat", dn, dn, "/sys/devices/platform/" + dn);
+                }
+            }
+            String[] dispPlat = {"exynos-dsim", "drmdsim", "mdss-dsi", "msm-dsi", "mtk_disp", "sprd-dpu"};
+            for (String dn : dispPlat) {
+                if (new File(dirPath, dn).isDirectory()) {
+                    classifyBoundDriver(out, "plat", dn, dn, "/sys/devices/platform/" + dn);
+                    break;
+                }
             }
         }
     }
@@ -2065,7 +2151,7 @@ public final class PowerCollector {
             role = "Chargeur Direct / PPS";
             key = "cp_" + comm;
             model = prettifyChipName(drvName, "");
-        } else if (AdbServer.hasAny(low, "sgm415,bq258,bq256,bq241,bq242,sy697,upm69,eta69,fan540,rt946,rt947,hl700,mp273,sc898,max77759chrg,mt6360,mt6375,s2mu,sm5714")) {
+        } else if (AdbServer.hasAny(low, "sgm415,bq258,bq256,bq241,bq242,sy697,upm69,eta69,fan540,rt946,rt947,hl700,mp273,sc898,max77759chrg,max77759-charger,mt6360,mt6375,s2mu,sm5714")) {
             role = "PMIC Chargeur (Buck)";
             key = "chg_" + comm;
             model = prettifyChipName(drvName, "");
@@ -2488,7 +2574,7 @@ public final class PowerCollector {
         if (low.contains("sc27") || rp.contains("spi")) return "Bus SPI";
         if (low.contains("pm8") || low.contains("smb") || rp.contains("spmi")) return "Bus SPMI";
         if (low.contains("mt63") || rp.contains("pmif")) return "Bus PMIF / SPI";
-        if ("i2c".equals(busTag)) return "Bus I2C";
+        if ("i2c".equals(busTag) || rp.contains("/i2c/")) return "Bus I2C";
         if (rp.contains("platform/")) return "Bus Platform (MMIO)";
         return "Bus Interne";
     }
