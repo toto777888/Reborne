@@ -402,16 +402,35 @@ public final class SubsystemEstimator {
     public static int readDirectKgslBusyPct() {
         try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader("/sys/class/kgsl/kgsl-3d0/gpubusy"), 64)) {
             String line = br.readLine();
-            if (line == null) return -1;
-            String[] p = line.trim().split("\\s+");
-            if (p.length >= 2) {
-                long busy = Long.parseLong(p[0]);
-                long total = Long.parseLong(p[1]);
-                if (busy >= 0 && total > 0) return (int) Math.max(0L, Math.min(100L, (busy * 100L + total / 2L) / total));
-                if (busy == 0 && total == 0) return 0;
+            if (line != null) {
+                String[] p = line.trim().split("\\s+");
+                if (p.length >= 2) {
+                    long busy = Long.parseLong(p[0]);
+                    long total = Long.parseLong(p[1]);
+                    if (busy >= 0 && total > 0) return (int) Math.max(0L, Math.min(100L, (busy * 100L + total / 2L) / total));
+                    if (busy == 0 && total == 0) return 0;
+                }
+            }
+        } catch (Throwable ignored) {}
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader("/sys/kernel/gpu/gpu_busy"), 32)) {
+            String line = br.readLine();
+            if (line != null) {
+                String s = line.replace("%", "").trim();
+                if (!s.isEmpty()) return Math.max(0, Math.min(100, Integer.parseInt(s)));
             }
         } catch (Throwable ignored) {}
         return -1;
+    }
+
+    public static float readDirectGpuTempC() {
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader("/sys/kernel/gpu/gpu_tmu"), 32)) {
+            String line = br.readLine();
+            if (line != null) {
+                float v = Float.parseFloat(line.trim());
+                if (v > 5f && v < 140f) return v;
+            }
+        } catch (Throwable ignored) {}
+        return Float.NaN;
     }
 
     private static int normalizeGpuMhz(long raw) {

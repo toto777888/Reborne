@@ -54,7 +54,9 @@ public final class AdbServer {
     private static String[] cachedPsyNames = null;
     private static File[] cachedPsyUevents = null;
     private static final String[] BAT_KEYS = {"resistance", "resistance_avg", "charge_details", "charging_speed",
-            "charge_stage", "charge_limit", "constant_charge_current", "constant_charge_voltage"};
+            "charge_stage", "charge_limit", "constant_charge_current", "constant_charge_voltage",
+            "chg_temp", "batt_inbat_voltage_ocv", "batt_current_ua_now", "batt_current_ua_avg",
+            "battery_cycle", "siop_level"};
     private static final File[] BAT_FILES = new File[BAT_KEYS.length];
     private static final String[] USB_KEYS = {"real_type", "pd_active", "quick_charge_type"};
     private static final File[] USB_FILES = new File[USB_KEYS.length];
@@ -270,7 +272,24 @@ public final class AdbServer {
         scanBoundDrivers(sb, "/sys/bus/platform/drivers", "plat");
         scanBoundDrivers(sb, "/sys/bus/spmi/drivers", "spmi");
         if (new File("/sys/class/qcom-battery/charge_pump_enable").exists()) sb.append("@QCOM_BAT:pump\n");
-        if (new File("/sys/class/qcom-battery/wls_en").exists() || new File("/sys/class/power_supply/wireless").exists()) sb.append("@QCOM_BAT:wls\n");
+        if (new File("/sys/class/qcom-battery/wls_en").exists()) sb.append("@QCOM_BAT:wls\n");
+        String[] cycPaths = {
+                "/sys/class/power_supply/battery/cycle_count",
+                "/sys/class/power_supply/battery/battery_cycle",
+                "/sys/class/power_supply/battery/batt_cycle",
+                "/sys/class/power_supply/battery/fg_cycle",
+                "/sys/class/power_supply/bms/cycle_count",
+                "/sys/class/power_supply/maxfg/cycle_count"
+        };
+        for (String cp : cycPaths) {
+            String cv = readFirstLine(new File(cp));
+            if (!cv.isEmpty() && !cv.equals("0")) {
+                sb.append("@BAT_CYCLE:").append(cv).append('\n');
+                break;
+            }
+        }
+        String asoc = readFirstLine(new File("/sys/class/power_supply/battery/fg_asoc"));
+        if (!asoc.isEmpty() && !asoc.equals("0")) sb.append("@BAT_ASOC:").append(asoc).append('\n');
         File[] bls = new File("/sys/class/backlight").listFiles();
         if (bls != null && bls.length > 0) {
             String bp = "";
@@ -320,7 +339,7 @@ public final class AdbServer {
     }
 
     private static boolean isPowerDriverName(String low) {
-        return hasAny(low, "chg,charg,fgu,fuel,gauge,pmic,typec,tcpc,afc,wlc,wireless,pump,sgm415,bq25,bq24,bq27,sy697,upm69,upm67,eta69,fan540,rt94,rt975,rt171,hl70,hl71,mp27,sc85,sc898,ln800,nu21,nu16,pca946,max77,max17,s2mu,s2mp,s2mg,s2asl,s2miw,sm57,sm54,sm56,smb1,mt63,cw201,cw221,lc709,fusb30,ptn51,tusb32,husb31,wusb38,p941,p922,p938,stwlc,cps40,sc27xx-reg,sc27xx-pd,sc2730,cpudvfs,ocp813,tps651,sm5109,rt4801,ktz886,lm369,lm362,fan535,syr82,syr83,qcom_rpmh,rpmh-reg,s2dos,pm8550,pm8450,pm8350,pmk8350,wled,oled,exynos-dsim,drmdsim,mdss-dsi,mtk_disp,sprd-dpu,msm-dsi,ucsi,qti_battery_charger,qcom-spmi-gpio,spmi-temp-alarm,bcl_pmic5,rtc-pm8xxx,qcom-spmi-adc5,amoled");
+        return hasAny(low, "chg,charg,fgu,fuel,gauge,pmic,typec,tcpc,usbpd,afc,wlc,wireless,pump,sgm415,bq25,bq24,bq27,sy697,upm69,upm67,eta69,fan540,rt94,rt975,rt171,hl70,hl71,mp27,sc85,sc898,ln800,nu21,nu16,pca946,max77,max17,s2mu,s2mp,s2mg,s2asl,s2miw,sm57,sm54,sm56,smb1,mt63,cw201,cw221,lc709,fusb30,ptn51,tusb32,husb31,wusb38,p941,p922,p938,stwlc,cps40,sc27xx-reg,sc27xx-pd,sc2730,cpudvfs,ocp813,tps651,sm5109,rt4801,ktz886,lm369,lm362,fan535,syr82,syr83,qcom_rpmh,rpmh-reg,s2dos,pm8550,pm8450,pm8350,pmk8350,wled,oled,exynos-dsim,drmdsim,mdss-dsi,mtk_disp,sprd-dpu,msm-dsi,ucsi,qti_battery_charger,qcom-spmi-gpio,spmi-temp-alarm,bcl_pmic5,rtc-pm8xxx,qcom-spmi-adc5,amoled");
     }
 
     private static String resolveDtChipFromPath(String path) {
@@ -495,6 +514,8 @@ public final class AdbServer {
                     }
                 }
             }
+            String gpuTmu = readFirstLineLocked(new File("/sys/kernel/gpu/gpu_tmu"));
+            if (!gpuTmu.isEmpty()) sharedSb.append("@GPU_TMU:").append(gpuTmu).append('\n');
             String ged = readFirstLineLocked(new File("/sys/kernel/ged/hal/gpu_utilization"));
             if (!ged.isEmpty()) sharedSb.append("@GPU_GED:").append(ged).append('\n');
             // Refresh official ThermalHAL cooling devices & hot sensors asynchronously every 4s (0ms live latency!)
@@ -541,7 +562,7 @@ public final class AdbServer {
             "if(hc)c=c\"cpu=\"sprintf(\"%.1f\",tc)\",\";if(hg)c=c\"gpu=\"sprintf(\"%.1f\",tg)\",\";if(ht)c=c\"tpu=\"sprintf(\"%.1f\",tt)\",\";" +
             "if(hm)c=c\"pmic=\"sprintf(\"%.1f\",tm)\",\";if(hp)c=c\"pump=\"sprintf(\"%.1f\",tp)\",\";if(hq)c=c\"qi=\"sprintf(\"%.1f\",tq)\",\";" +
             "if(hs)c=c\"skin=\"sprintf(\"%.1f\",ts)\",\";if(hd)c=c\"disp=\"sprintf(\"%.1f\",td)\",\";if(c)print \"@THERM_CHIPS:\"c}'; " +
-            "DB=$(dumpsys display 2>/dev/null|grep -m1 'Display Brightness='|sed -E 's/.*Display Brightness=([0-9.]+).*/\\1/');[ -n \"$DB\" ]&&echo \"@BL_DISP:$DB\"";
+            "DB=$(dumpsys display 2>/dev/null|grep -m1 -E 'Display Brightness=|mBrightnessState=|mScreenBrightness='|sed -E 's/.*(Display Brightness|mBrightnessState|mScreenBrightness)=([0-9.]+).*/\\2/');[ -n \"$DB\" ]&&echo \"@BL_DISP:$DB\"";
     }
 
     private static String queryThermalHal() {

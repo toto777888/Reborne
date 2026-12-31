@@ -6723,6 +6723,8 @@ render_tab0:
     mul     x9, x9, x11
     ldr     x10, [x22, #232]
     udiv    x1, x9, x10
+    cmp     x1, #100
+    csel    x1, x11, x1, gt
     mov     w2, #0
     bl      fmt_int
     adr     x1, .Ls_pct_cp

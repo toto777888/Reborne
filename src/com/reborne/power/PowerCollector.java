@@ -36,15 +36,15 @@ public final class PowerCollector {
             "if [ \"$c\" = D ];then " +
             "for d in $P/*;do [ -e \"$d\" ]||continue;echo \"@CHIP:${d##*/}|$(readlink -f \"$d\" 2>/dev/null)|$(cat \"$d/device/name\" 2>/dev/null)|$(cat \"$d/device/modalias\" 2>/dev/null)\";done;" +
             "for b in i2c platform spmi;do t=i2c;[ \"$b\" = platform ]&&t=plat;[ \"$b\" = spmi ]&&t=spmi;for drv in /sys/bus/$b/drivers/*;do [ -d \"$drv\" ]||continue;n=\"${drv##*/}\";" +
-            "case \"$n\" in *chg*|*charg*|*fgu*|*fuel*|*gauge*|*pmic*|*typec*|*tcpc*|*ucsi*|*afc*|*wlc*|*wireless*|*pump*|*sgm415*|*bq25*|*bq24*|*bq27*|*sy697*|*upm6*|*eta69*|*fan540*|*rt94*|*rt975*|*rt171*|*hl70*|*hl71*|*mp27*|*sc85*|*sc898*|*ln800*|*nu21*|*nu16*|*pca946*|*max77*|*max17*|*s2mu*|*s2mp*|*s2mg*|*s2asl*|*s2miw*|*s2dos*|*sm57*|*sm54*|*sm56*|*smb1*|*mt63*|*cw201*|*cw221*|*lc709*|*fusb30*|*ptn51*|*tusb32*|*husb31*|*wusb38*|*p941*|*p922*|*p938*|*stwlc*|*cps40*|*sc27xx-reg*|*sc27xx-pd*|*sc2730*|*cpudvfs*|*ocp813*|*tps651*|*sm5109*|*rt4801*|*ktz886*|*lm369*|*lm362*|*fan535*|*syr82*|*syr83*|*pm8*|*rpmh*reg*|*wled*|*oled*|*amoled*|*exynos-dsim*|*drmdsim*|*mdss*dsi*|*msm-dsi*|*mtk*disp*|*sprd*dpu*|qcom-spmi-gpio|spmi-temp-alarm|bcl_pmic5|rtc-pm8xxx|qcom-spmi-adc5) " +
+            "case \"$n\" in *chg*|*charg*|*fgu*|*fuel*|*gauge*|*pmic*|*typec*|*tcpc*|*usbpd*|*ucsi*|*afc*|*wlc*|*wireless*|*pump*|*sgm415*|*bq25*|*bq24*|*bq27*|*sy697*|*upm6*|*eta69*|*fan540*|*rt94*|*rt975*|*rt171*|*hl70*|*hl71*|*mp27*|*sc85*|*sc898*|*ln800*|*nu21*|*nu16*|*pca946*|*max77*|*max17*|*s2mu*|*s2mp*|*s2mg*|*s2asl*|*s2miw*|*s2dos*|*sm57*|*sm54*|*sm56*|*smb1*|*mt63*|*cw201*|*cw221*|*lc709*|*fusb30*|*ptn51*|*tusb32*|*husb31*|*wusb38*|*p941*|*p922*|*p938*|*stwlc*|*cps40*|*sc27xx-reg*|*sc27xx-pd*|*sc2730*|*cpudvfs*|*ocp813*|*tps651*|*sm5109*|*rt4801*|*ktz886*|*lm369*|*lm362*|*fan535*|*syr82*|*syr83*|*pm8*|*rpmh*reg*|*wled*|*oled*|*amoled*|*exynos-dsim*|*drmdsim*|*mdss*dsi*|*msm-dsi*|*mtk*disp*|*sprd*dpu*|qcom-spmi-gpio|spmi-temp-alarm|bcl_pmic5|rtc-pm8xxx|qcom-spmi-adc5) " +
             "mc=0;case \"$n\" in qcom-spmi-gpio|spmi-temp-alarm|bcl_pmic5|qpnp-amoled-regulator|rtc-pm8xxx|qcom-spmi-adc5) mc=1;;esac;" +
             "for ch in \"$drv\"/*;do cn=\"${ch##*/}\";case \"$cn\" in bind|unbind|uevent|module) continue;;esac;[ \"$t\" = i2c ]&&case \"$cn\" in [0-9]*-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]);;*) continue;;esac;echo \"@DRV:$t|$n|$cn|$(readlink -f \"$ch\" 2>/dev/null)\";[ \"$mc\" = 0 ]&&break;done;;esac;done;done;" +
             "[ -e /sys/class/qcom-battery/charge_pump_enable ]&&echo \"@QCOM_BAT:pump\";" +
-            "[ -e /sys/class/qcom-battery/wls_en -o -e $P/wireless ]&&echo \"@QCOM_BAT:wls\";" +
+            "[ -e /sys/class/qcom-battery/wls_en ]&&echo \"@QCOM_BAT:wls\";" +
             "for bl in /sys/class/backlight/*;do [ -d \"$bl\" ]&&echo \"@BL_NAME:${bl##*/}|$(readlink -f \"$bl\" 2>/dev/null)\"&&break;done;" +
             AdbServer.pdCapCmd() + ";" +
             "[ ! -r $P/battery/charge_full ]&&" + AdbServer.learnedCapCmd() + ";" +
-            "for cf in $P/battery/cycle_count $P/battery/batt_cycle $P/battery/fg_cycle $P/bms/cycle_count $P/maxfg/cycle_count;do [ -r \"$cf\" ]&&CV=$(h \"$cf\")&&[ \"$CV\" -gt 0 ] 2>/dev/null&&echo \"@BAT_CYCLE:$CV\"&&break;done;" +
+            "for cf in $P/battery/cycle_count $P/battery/battery_cycle $P/battery/batt_cycle $P/battery/fg_cycle $P/bms/cycle_count $P/maxfg/cycle_count;do [ -r \"$cf\" ]&&CV=$(h \"$cf\")&&[ \"$CV\" -gt 0 ] 2>/dev/null&&echo \"@BAT_CYCLE:$CV\"&&break;done;" +
             "[ -r /efs/FactoryApp/batt_discharge_level ]&&DL=$(h /efs/FactoryApp/batt_discharge_level)&&[ \"$DL\" -gt 0 ] 2>/dev/null&&echo \"@BAT_DISCH_LVL:$DL\";" +
             "for af in $P/battery/fg_asoc /efs/FactoryApp/asoc;do [ -r \"$af\" ]&&AV=$(h \"$af\")&&[ \"$AV\" -gt 0 ] 2>/dev/null&&echo \"@BAT_ASOC:$AV\"&&break;done;" +
             "[ -r /proc/stat ]&&echo \"@CPU_STAT:$(h /proc/stat)\";" +
@@ -52,7 +52,7 @@ public final class PowerCollector {
             "elif [ \"$c\" = R ];then " +
             "for d in $P/*;do [ -r \"$d/uevent\" ]||continue;echo \"@PSY:${d##*/}\";cat \"$d/uevent\" 2>/dev/null;" +
             "for x in voltage_now current_now usb_type voltage_max input_current_limit constant_charge_current voltage_ocv;do [ -r \"$d/$x\" ]&&echo \"POWER_SUPPLY_$(echo $x|tr a-z A-Z)=$(h \"$d/$x\")\";done;done;" +
-            "for f in resistance resistance_avg charge_details charging_speed charge_stage charge_limit constant_charge_current constant_charge_voltage;do [ -r $P/battery/$f ]&&echo \"@BAT_$f:$(h $P/battery/$f)\";done;" +
+            "for f in resistance resistance_avg charge_details charging_speed charge_stage charge_limit constant_charge_current constant_charge_voltage chg_temp batt_inbat_voltage_ocv batt_current_ua_now batt_current_ua_avg battery_cycle siop_level;do [ -r $P/battery/$f ]&&echo \"@BAT_$f:$(h $P/battery/$f)\";done;" +
             "for f in real_type pd_active quick_charge_type;do [ -r $P/usb/$f ]&&echo \"@USB_$f:$(h $P/usb/$f)\";done;" +
             "[ -r $P/usb/device/non_compliant_reasons ]&&echo \"@USB_non_compliant:$(h $P/usb/device/non_compliant_reasons)\";" +
             "[ -r /proc/stat ]&&echo \"@CPU_STAT:$(h /proc/stat)\";" +
@@ -62,6 +62,7 @@ public final class PowerCollector {
             "elif [ -r /sys/class/misc/mali0/device/cur_freq ];then g=/sys/class/misc/mali0/device;u=$(h \"$g/utilization\");[ -z \"$u\" ]&&u=$(h \"$g/gpu_busy_percentage\");mn=$(h \"$g/min_freq\");[ -z \"$mn\" ]&&mn=$(h \"$g/hint_min_freq\");echo \"@GPU_H:$(h \"$g/cur_freq\")|$(h \"$g/max_freq\")|$u|$mn\";gt \"$g\";" +
             "elif [ -r /sys/kernel/gpu/gpu_clock ];then echo \"@GPU_H:$(h /sys/kernel/gpu/gpu_clock)|$(h /sys/kernel/gpu/gpu_max_clock)|$(h /sys/kernel/gpu/gpu_busy)|$(h /sys/kernel/gpu/gpu_min_clock)\";" +
             "else for g in /sys/class/devfreq/*gpu* /sys/class/devfreq/*g3d* /sys/class/devfreq/*mali* /sys/class/devfreq/*pvr* /sys/class/devfreq/*rgx* /sys/class/devfreq/*gpufreq* /sys/devices/platform/*mali*;do [ -r \"$g/cur_freq\" ]||continue;u=$(h \"$g/device/utilization\");[ -z \"$u\" ]&&u=$(h \"$g/utilization\");[ -z \"$u\" ]&&u=$(h \"$g/gpu_busy_percentage\");echo \"@GPU_H:$(h \"$g/cur_freq\")|$(h \"$g/max_freq\")|$u|$(h \"$g/min_freq\")\";gt \"$g\";break;done;fi;" +
+            "[ -r /sys/kernel/gpu/gpu_tmu ]&&echo \"@GPU_TMU:$(h /sys/kernel/gpu/gpu_tmu)\";" +
             "[ -r /sys/kernel/ged/hal/gpu_utilization ]&&echo \"@GPU_GED:$(h /sys/kernel/ged/hal/gpu_utilization)\";" +
             "echo " + MARKER + ";" +
             "elif [ \"$c\" = T ];then " +
@@ -88,7 +89,13 @@ public final class PowerCollector {
             "eta6937|ETA6937 Charger\nfan54015|Fairchild FAN54015 Charger\nbq2560|TI BQ2560x Charger\n" +
             "rt9467|Richtek RT9467 Charger\nrt9471|Richtek RT9471 Charger\nrt9759|Richtek RT9759 (2:1)\n" +
             "hl7005|Halo HL7005 Charger\nhl7139|Halo HL7139 (2:1)\nmp2731|MPS MP2731 Charger\nsc8989|Southchip SC89890 Charger\n" +
-            "s2mu106|Samsung S2MU106 PMIC\ns2mu005|Samsung S2MU005 PMIC\nsm5714|Silicon Mitus SM5714 PMIC\n" +
+            "s2mu106-fuelgauge|Samsung S2MU106 Fuel Gauge\ns2mu106-usbpd|Samsung S2MU106 USB-C / PD\nusbpd-s2mu106|Samsung S2MU106 USB-C / PD\n" +
+            "s2mu106-charger|Samsung S2MU106 Charger PMIC\ns2mu106|Samsung S2MU106 Charger PMIC\ns2mu005|Samsung S2MU005 Charger PMIC\n" +
+            "s2mu205|Samsung S2MU205 Charger PMIC\nsm5714|Silicon Mitus SM5714 PMIC\n" +
+            "s2mpu08|Samsung S2MPU08 Main PMIC\ns2mpu09|Samsung S2MPU09 Main PMIC\ns2mpu10|Samsung S2MPU10 Main PMIC\n" +
+            "s2mpu11|Samsung S2MPU11 Main PMIC\ns2mpu12|Samsung S2MPU12 Main PMIC\ns2mpu13|Samsung S2MPU13 Main PMIC\n" +
+            "s2mpu14|Samsung S2MPU14 Main PMIC\ns2mpu15|Samsung S2MPU15 Main PMIC\ns2mpb02|Samsung S2MPB02 Sub-PMIC\n" +
+            "s2mpb03|Samsung S2MPB03 Sub-PMIC\n" +
             "fusb302|Onsemi FUSB302 TCPC\nrt1711|Richtek RT1711H TCPC\nrt1715|Richtek RT1715 TCPC\nptn5110|NXP PTN5110 TCPC\n" +
             "cw2015|CellWise CW2015 Fuel Gauge\ncw2217|CellWise CW2217 Fuel Gauge\nmax172|Maxim MAX172xx Fuel Gauge\n" +
             "max170|Maxim MAX170xx Fuel Gauge\nbq27|TI BQ27xxx Fuel Gauge\ngpio_afc|Samsung AFC Fast Charge\n" +
@@ -454,9 +461,16 @@ public final class PowerCollector {
         }
 
         // Universal Battery Health fallbacks (works even when SELinux blocks /sys/class/power_supply/battery)
+        boolean designFromSysfs = snap.chargeDesignUah > 0;
         if (snap.chargeDesignUah <= 0) {
             long ppDesign = subsystemEstimator.getDesignCapacityUah();
             if (ppDesign > 0) snap.chargeDesignUah = ppDesign;
+        }
+        // On Samsung / OEMs where PowerProfile reports rated minimum (e.g. 3020 mAh) while kernel charge_full
+        // reports typical spec (e.g. 3100 mAh), align design to typical so health never shows bogus >100%!
+        if (!designFromSysfs && snap.chargeDesignUah > 0 && snap.chargeFullUah > snap.chargeDesignUah
+                && snap.chargeFullUah <= (snap.chargeDesignUah * 108L) / 100L) {
+            snap.chargeDesignUah = snap.chargeFullUah;
         }
         if (snap.chargeFullUah <= 0) {
             if (cachedLearnedFullUah > 0) {
@@ -467,6 +481,7 @@ public final class PowerCollector {
                         || (estFull >= (snap.chargeDesignUah * 40L) / 100L
                             && estFull <= (snap.chargeDesignUah * 115L) / 100L);
                 if (sane) {
+                    if (snap.chargeDesignUah > 0 && estFull > snap.chargeDesignUah) estFull = snap.chargeDesignUah;
                     emaEstFullUah = (emaEstFullUah == 0) ? estFull : ((emaEstFullUah * 7L + estFull) / 8L);
                     snap.chargeFullUah = emaEstFullUah;
                 }
@@ -549,6 +564,10 @@ public final class PowerCollector {
                 snap.gpuLoadPct = directBusy;
                 snap.gpuLoadEstimated = false;
             }
+        }
+        if (Float.isNaN(snap.tempGpuC)) {
+            float directGpuT = SubsystemEstimator.readDirectGpuTempC();
+            if (!Float.isNaN(directGpuT)) snap.tempGpuC = directGpuT;
         }
 
         // Live Subsystem Estimation + Physics-Consistent Power Reconciliation!
@@ -754,6 +773,9 @@ public final class PowerCollector {
             anyRead = true;
         }
         long ocv = NativeCore.readSysfsLong("/sys/class/power_supply/battery/voltage_ocv");
+        if (ocv == NativeCore.SYSFS_ERR || ocv <= 0) {
+            ocv = NativeCore.readSysfsLong("/sys/class/power_supply/battery/batt_inbat_voltage_ocv");
+        }
         if (ocv != NativeCore.SYSFS_ERR && ocv > 0) {
             snap.vOcvUv = normalizeVoltageUv(ocv);
             anyRead = true;
@@ -767,7 +789,29 @@ public final class PowerCollector {
         if (cdes != NativeCore.SYSFS_ERR && cdes > 0) snap.chargeDesignUah = cdes;
 
         long cyc = NativeCore.readSysfsLong("/sys/class/power_supply/battery/cycle_count");
-        if (cyc != NativeCore.SYSFS_ERR && cyc >= 0) snap.cycleCount = (int) cyc;
+        if (cyc == NativeCore.SYSFS_ERR || cyc <= 0) cyc = NativeCore.readSysfsLong("/sys/class/power_supply/battery/battery_cycle");
+        if (cyc == NativeCore.SYSFS_ERR || cyc <= 0) cyc = NativeCore.readSysfsLong("/sys/class/power_supply/battery/batt_cycle");
+        if (cyc == NativeCore.SYSFS_ERR || cyc <= 0) cyc = NativeCore.readSysfsLong("/sys/class/power_supply/battery/fg_cycle");
+        if (cyc != NativeCore.SYSFS_ERR && cyc > 0) {
+            snap.cycleCount = (int) cyc;
+            anyRead = true;
+        }
+        long chgT = NativeCore.readSysfsLong("/sys/class/power_supply/battery/chg_temp");
+        if (chgT != NativeCore.SYSFS_ERR && chgT > 50 && chgT < 1200) {
+            snap.tempPmicC = chgT / 10f;
+            anyRead = true;
+        }
+        long uaNow = NativeCore.readSysfsLong("/sys/class/power_supply/battery/batt_current_ua_now");
+        long uaAvg = NativeCore.readSysfsLong("/sys/class/power_supply/battery/batt_current_ua_avg");
+        if (uaNow != NativeCore.SYSFS_ERR && Math.abs(uaNow) >= 1_000L) {
+            batteryUsesMicroAmps = true;
+            long vAvg = (uaAvg != NativeCore.SYSFS_ERR) ? uaAvg : 0L;
+            snap.iBatUa = normalizeCurrentUa(uaNow, vAvg, status, snap.pluggedType, snap.socPercent);
+            if (uaAvg != NativeCore.SYSFS_ERR) {
+                snap.iBatAvgUa = normalizeCurrentUa(uaAvg, uaAvg, status, snap.pluggedType, snap.socPercent);
+            }
+            anyRead = true;
+        }
 
         if (anyRead) {
             snap.privilegeMode = TelemetrySnapshot.MODE_SYSFS_DIRECT;
@@ -850,6 +894,7 @@ public final class PowerCollector {
             if (v > 0) snap.vBatUv = normalizeVoltageUv(v);
             long ocv = parseLong(batSrc.get("POWER_SUPPLY_VOLTAGE_OCV"), 0);
             if (ocv <= 0 && fg != null) ocv = parseLong(fg.get("POWER_SUPPLY_VOLTAGE_OCV"), 0);
+            if (ocv <= 0) ocv = parseLong(extra.get("BAT_batt_inbat_voltage_ocv"), 0);
             if (ocv > 0) snap.vOcvUv = normalizeVoltageUv(ocv);
 
             String stStr = batSrc.get("POWER_SUPPLY_STATUS");
@@ -861,8 +906,14 @@ public final class PowerCollector {
             else if ("Discharging".equalsIgnoreCase(stStr)) effStatus = BatteryManager.BATTERY_STATUS_DISCHARGING;
             else if ("Full".equalsIgnoreCase(stStr)) effStatus = BatteryManager.BATTERY_STATUS_FULL;
 
-            long iNow = parseLong(batSrc.get("POWER_SUPPLY_CURRENT_NOW"), Long.MIN_VALUE);
-            long iAvg = parseLong(batSrc.get("POWER_SUPPLY_CURRENT_AVG"), Long.MIN_VALUE);
+            long iNow = parseLong(extra.get("BAT_batt_current_ua_now"), Long.MIN_VALUE);
+            long iAvg = parseLong(extra.get("BAT_batt_current_ua_avg"), Long.MIN_VALUE);
+            if (iNow != Long.MIN_VALUE) {
+                batteryUsesMicroAmps = true;
+            } else {
+                iNow = parseLong(batSrc.get("POWER_SUPPLY_CURRENT_NOW"), Long.MIN_VALUE);
+                iAvg = parseLong(batSrc.get("POWER_SUPPLY_CURRENT_AVG"), Long.MIN_VALUE);
+            }
             long cap = parseLong(batSrc.get("POWER_SUPPLY_CAPACITY"), -1);
             if (cap >= 0 && cap <= 100) snap.socPercent = (int) cap;
             long validAvg = (iAvg != Long.MIN_VALUE) ? iAvg : 0L;
@@ -881,7 +932,8 @@ public final class PowerCollector {
             long cfd = parseLong(batSrc.get("POWER_SUPPLY_CHARGE_FULL_DESIGN"), 0);
             if (cfd > 0) snap.chargeDesignUah = cfd;
             long cyc = parseLong(batSrc.get("POWER_SUPPLY_CYCLE_COUNT"), -1);
-            if (cyc >= 0) snap.cycleCount = (int) cyc;
+            if (cyc <= 0) cyc = parseLong(extra.get("BAT_battery_cycle"), -1);
+            if (cyc > 0) snap.cycleCount = (int) cyc;
             String tech = batSrc.get("POWER_SUPPLY_TECHNOLOGY");
             if (tech != null && !tech.isEmpty()) snap.techStr = tech;
         }
@@ -1180,6 +1232,28 @@ public final class PowerCollector {
                 if (t != Long.MIN_VALUE && t > 0) {
                     snap.tempPumpC = t > 120 ? (t / 10f) : (float) t;
                 }
+            }
+        }
+        // Samsung Charger PMIC temperature fallback (battery/chg_temp or ac/uevent POWER_SUPPLY_TEMP in 0.1°C)
+        if (Float.isNaN(snap.tempPmicC) && extra != null) {
+            long ct = parseLong(extra.get("BAT_chg_temp"), Long.MIN_VALUE);
+            if (ct > 50 && ct < 1200) snap.tempPmicC = ct / 10f;
+        }
+        if (Float.isNaN(snap.tempPmicC) && psyMap != null) {
+            Map<String, String> ac = psyMap.get("ac");
+            if (ac != null) {
+                long t = parseLong(ac.get("POWER_SUPPLY_TEMP"), Long.MIN_VALUE);
+                if (t > 50 && t < 1200) snap.tempPmicC = t / 10f;
+            }
+        }
+        // Exynos / Mali GPU TMU temperature fallback (/sys/kernel/gpu/gpu_tmu)
+        if (Float.isNaN(snap.tempGpuC) && extra != null) {
+            String gt = extra.get("GPU_TMU");
+            if (gt != null && !gt.isEmpty()) {
+                try {
+                    float v = Float.parseFloat(gt.trim());
+                    if (v > 5f && v < 140f) snap.tempGpuC = v;
+                } catch (Throwable ignored) {}
             }
         }
     }
@@ -1718,7 +1792,7 @@ public final class PowerCollector {
                         "Qualcomm Direct Charge Pump (2:1)", "qcom-battery • Bus SPMI / GLINK"));
             }
         }
-        if (qcomHasWls || new File("/sys/class/qcom-battery/wls_en").exists() || new File("/sys/class/power_supply/wireless").exists()) {
+        if (qcomHasWls || new File("/sys/class/qcom-battery/wls_en").exists()) {
             if (!hasRole(dedup, "Chargeur Sans-Fil (WLC)")) {
                 dedup.put("wlc_qcom", new TelemetrySnapshot.ChipInfo("Chargeur Sans-Fil (WLC)",
                         "Contrôleur Qi Sans-fil (WLC)", "qcom,pmic_glink • Bus GLINK / I2C"));
@@ -1740,27 +1814,37 @@ public final class PowerCollector {
         String bus = extractBusAddress(realPath);
         String compat = extractCompatible(modalias);
         String raw = !compat.isEmpty() ? compat : (!devName.isEmpty() ? devName : psyName);
-        if (raw.isEmpty() || "battery".equals(psyName) || "dc".equals(psyName) || "gcpm_pps".equals(psyName)
+        String lowPsy = psyName.toLowerCase(Locale.US);
+        String lowRaw = raw.toLowerCase(Locale.US);
+        if (raw.isEmpty() || "battery".equals(lowPsy) || "dc".equals(lowPsy) || "gcpm_pps".equals(lowPsy)
+                || "ps".equals(lowPsy) || "otg".equals(lowPsy) || lowPsy.contains("muic") || lowPsy.contains("pmeter")
                 || "charger-manager".equalsIgnoreCase(raw) || "charger-manager".equalsIgnoreCase(devName)) return;
 
         String role;
         String key;
-        if (psyName.contains("tcpc") || psyName.equals("usb") || raw.contains("tcpc") || raw.contains("fusb") || raw.contains("rt171")) {
+        if (lowPsy.contains("usbpd") || lowRaw.contains("usbpd")
+                || lowPsy.contains("tcpc") || lowPsy.equals("usb") || lowRaw.contains("tcpc") || lowRaw.contains("fusb") || lowRaw.contains("rt171")) {
             role = "Contrôleur USB-C / PD";
             key = "tcpc_" + bus;
-        } else if (psyName.contains("pca946") || raw.contains("pca946") || raw.contains("sc855") || raw.contains("ln800") || raw.contains("bq259") || raw.contains("nu210")) {
+            if (!bus.isEmpty()) out.remove("tcpc_");
+            else if (hasRole(out, role)) return;
+        } else if (lowPsy.contains("pca946") || lowRaw.contains("pca946") || lowRaw.contains("sc855") || lowRaw.contains("ln800") || lowRaw.contains("bq259") || lowRaw.contains("nu210")) {
             role = "Chargeur Direct / PPS";
             key = "cp_" + bus;
-        } else if (psyName.contains("fg") || psyName.equals("bms") || raw.contains("max172") || raw.contains("fg") || raw.contains("gauge") || raw.contains("cw201") || raw.contains("bq27") || raw.contains("qbg")) {
+        } else if (lowPsy.contains("fg") || lowPsy.contains("gauge") || lowPsy.equals("bms")
+                || lowRaw.contains("max172") || lowRaw.contains("fg") || lowRaw.contains("gauge") || lowRaw.contains("cw201") || lowRaw.contains("bq27") || lowRaw.contains("qbg")) {
             role = "Fuel Gauge (Jauge)";
             key = "fg_" + bus;
-        } else if (psyName.contains("wireless") || psyName.contains("wlc")) {
+        } else if (lowPsy.contains("wireless") || lowPsy.contains("wlc")) {
+            // Samsung sec-battery creates a virtual /platform/battery/power_supply/wireless stub even on phones with NO Qi IC/coil!
+            // Only report a wireless controller when backed by a real hardware bus (I2C/SPMI/SPI) or identified IC/DT node.
+            if (bus.isEmpty() && devName.isEmpty() && modalias.isEmpty()) return;
             role = "Chargeur Sans-Fil (WLC)";
             key = "wlc_" + bus;
-        } else if (psyName.contains("main-charger") || psyName.contains("charger") || raw.contains("chrg") || raw.contains("smb") || raw.contains("mt63") || raw.contains("bq258") || raw.contains("s2mu")) {
+        } else if (lowPsy.contains("main-charger") || lowPsy.contains("charger") || lowRaw.contains("chrg") || lowRaw.contains("smb") || lowRaw.contains("mt63") || lowRaw.contains("bq258") || lowRaw.contains("s2mu")) {
             role = "PMIC Chargeur (Buck)";
             key = "chg_" + bus;
-        } else if (psyName.equals("gcpm")) {
+        } else if (lowPsy.equals("gcpm")) {
             role = "Power Manager (CPM)";
             key = "cpm";
         } else {
@@ -1783,7 +1867,7 @@ public final class PowerCollector {
             dedup.put("cp_qcom", new TelemetrySnapshot.ChipInfo("Chargeur Direct / PPS",
                     "Qualcomm Direct Charge Pump (2:1)", "qcom-battery • Bus SPMI / GLINK"));
         }
-        if ((new File("/sys/class/qcom-battery/wls_en").exists() || new File("/sys/class/power_supply/wireless").exists())
+        if (new File("/sys/class/qcom-battery/wls_en").exists()
                 && !hasRole(dedup, "Chargeur Sans-Fil (WLC)")) {
             dedup.put("wlc_qcom", new TelemetrySnapshot.ChipInfo("Chargeur Sans-Fil (WLC)",
                     "Contrôleur Qi Sans-fil (WLC)", "qcom,pmic_glink • Bus GLINK / I2C"));
@@ -1952,31 +2036,39 @@ public final class PowerCollector {
         String pmicId = getSysProp("ro.boot.pmic.chipid");
         String scTag = (!pmicId.isEmpty() && pmicId.matches("\\d{4}")) ? ("SC" + pmicId) : "SC27xx";
 
+        // Ignore non-power MFD sub-devices (haptic motor, flash LEDs, MUIC switch, RTC, powermeter)
+        if (AdbServer.hasAny(low, "haptic,leds,muic,powermeter,pmeter,-rtc,rtc-,vibrator,pwrkey,-key,-clk")) {
+            return;
+        }
+
         String role = null, key = null, model = null;
-        if (AdbServer.hasAny(low, "sgm415,bq258,bq256,bq241,bq242,sy697,upm69,eta69,fan540,rt946,rt947,hl700,mp273,sc898,max77759chrg,mt6360,mt6375,s2mu,sm5714")) {
-            role = "PMIC Chargeur (Buck)";
-            key = "chg_" + comm;
-            model = prettifyChipName(drvName, "");
-        } else if (AdbServer.hasAny(low, "pca946,bq259,sc855,sc856,sc857,ln800,nu210,rt975,hl713,upm672,smb139,s2asl")) {
-            role = "Chargeur Direct / PPS";
-            key = "cp_" + comm;
-            model = prettifyChipName(drvName, "");
-        } else if (low.contains("sc27xx-fgu")) {
-            role = "Fuel Gauge (Jauge)";
-            key = "fg_sc27";
-            model = "Unisoc " + scTag + " Fuel Gauge (FGU)";
-        } else if (AdbServer.hasAny(low, "max170,max172,max173,bq27,cw201,cw221,lc709,stc31,sm560,s2mg,mtk-gauge")) {
-            role = "Fuel Gauge (Jauge)";
-            key = "fg_" + comm;
-            model = prettifyChipName(drvName, "fg");
+        if (low.contains("usbpd") || AdbServer.hasAny(low, "tcpc,fusb30,rt171,ptn51,tusb32,husb31,wusb38")) {
+            role = "Contrôleur USB-C / PD";
+            key = "tcpc_" + comm;
+            model = prettifyChipName(drvName, "tcpc");
+            out.remove("tcpc_");
         } else if (low.contains("sc27xx-typec")) {
             role = "Contrôleur USB-C / PD";
             key = "tcpc_sc27";
             model = "Unisoc " + scTag + " USB-C / PD";
-        } else if (AdbServer.hasAny(low, "tcpc,fusb30,rt171,ptn51,tusb32,husb31,wusb38")) {
-            role = "Contrôleur USB-C / PD";
-            key = "tcpc_" + comm;
-            model = prettifyChipName(drvName, "tcpc");
+            out.remove("tcpc_");
+        } else if (low.contains("sc27xx-fgu")) {
+            role = "Fuel Gauge (Jauge)";
+            key = "fg_sc27";
+            model = "Unisoc " + scTag + " Fuel Gauge (FGU)";
+        } else if (low.contains("fuelgauge") || low.contains("fuel-gauge")
+                || AdbServer.hasAny(low, "max170,max172,max173,bq27,cw201,cw221,lc709,stc31,sm560,s2mg,mtk-gauge")) {
+            role = "Fuel Gauge (Jauge)";
+            key = "fg_" + comm;
+            model = prettifyChipName(drvName, "fg");
+        } else if (AdbServer.hasAny(low, "pca946,bq259,sc855,sc856,sc857,ln800,nu210,rt975,hl713,upm672,smb139,s2asl")) {
+            role = "Chargeur Direct / PPS";
+            key = "cp_" + comm;
+            model = prettifyChipName(drvName, "");
+        } else if (AdbServer.hasAny(low, "sgm415,bq258,bq256,bq241,bq242,sy697,upm69,eta69,fan540,rt946,rt947,hl700,mp273,sc898,max77759chrg,mt6360,mt6375,s2mu,sm5714")) {
+            role = "PMIC Chargeur (Buck)";
+            key = "chg_" + comm;
+            model = prettifyChipName(drvName, "");
         } else if (AdbServer.hasAny(low, "p941,p922,p938,stwlc,cps40,nu16,mt572,s2miw")) {
             role = "Chargeur Sans-Fil (WLC)";
             key = "wlc_" + comm;
@@ -1989,10 +2081,19 @@ public final class PowerCollector {
             role = "PMIC Principal";
             key = "pmic_sc27";
             model = "Unisoc " + scTag + " PMIC";
+        } else if ((low.startsWith("s2mpu") || low.startsWith("s2mps")) && low.contains("regulator")) {
+            role = "Régulateur CPU (Buck)";
+            key = "dvfs_" + comm;
+            String chipTag = drvName.substring(0, Math.min(7, drvName.length())).toUpperCase(Locale.US);
+            model = "Samsung " + chipTag + " Buck DVFS";
         } else if (low.equals("s2mpg10") || low.equals("s2mpg12") || low.equals("s2mpg14")
-                || AdbServer.hasAny(low, "s2mps,pm8550,pm8450,pm8350,pmk8350,mt6359,mt6363")) {
+                || AdbServer.hasAny(low, "s2mpu,s2mps,pm8550,pm8450,pm8350,pmk8350,mt6359,mt6363")) {
             role = "PMIC Principal";
             key = "pmic_" + comm;
+            model = prettifyChipName(drvName, "");
+        } else if (low.contains("s2mpb")) {
+            role = "PMIC Secondaire (Aux)";
+            key = "subpmic_" + comm;
             model = prettifyChipName(drvName, "");
         } else if ((low.contains("cpudvfs") && low.contains("dcdc"))
                 || AdbServer.hasAny(low, "fan535,syr82,syr83,s2mpg10-regulator,s2mpg12-regulator,s2mpg14-regulator,rpmh-regulator")) {
@@ -2075,9 +2176,30 @@ public final class PowerCollector {
                 return base;
             }
         }
-        if (!chipName.isEmpty()) return chipName.replace('_', ' ');
+        if (!chipName.isEmpty()) {
+            String lowChip = chipName.toLowerCase(Locale.US);
+            if (lowChip.startsWith("exynos") && chipName.length() > 6) {
+                return "Samsung Exynos " + chipName.substring(6).replace('_', ' ').trim();
+            }
+            return chipName.replace('_', ' ');
+        }
+        String hwLow = Build.HARDWARE != null ? Build.HARDWARE.toLowerCase(Locale.US) : "";
+        if (hwLow.startsWith("samsungexynos") && Build.HARDWARE.length() > 13) {
+            return "Samsung Exynos " + Build.HARDWARE.substring(13);
+        }
+        if (hwLow.startsWith("exynos") && Build.HARDWARE.length() > 6) {
+            return "Samsung Exynos " + Build.HARDWARE.substring(6);
+        }
         if (cachedSocString != null && !cachedSocString.trim().isEmpty()) {
-            return cachedSocString.trim().replaceAll("\\s+", " ");
+            String cs = cachedSocString.trim().replaceAll("\\s+", " ");
+            String csLow = cs.toLowerCase(Locale.US);
+            if (csLow.startsWith("universal") && cs.length() > 9 && Character.isDigit(cs.charAt(9))) {
+                return "Samsung Exynos " + cs.substring(9);
+            }
+            if (csLow.startsWith("exynos") && cs.length() > 6 && Character.isDigit(cs.charAt(6))) {
+                return "Samsung Exynos " + cs.substring(6);
+            }
+            return cs;
         }
         return Build.HARDWARE + " / " + Build.BOARD;
     }
