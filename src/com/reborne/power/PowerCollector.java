@@ -155,11 +155,12 @@ public final class PowerCollector {
     private long prevIBatUa = 0;
     private long prevRBatMohm = 0;
 
-    // Rate & unit auto-detection
+    // Rate & unit auto-detection (keep Android API & Linux sysfs sign conventions strictly separate!)
     private int rateStartSoc = -1;
     private long rateStartMs = 0;
     private boolean batteryUsesMicroAmps = false;
-    private boolean batterySignInverted = false;
+    private boolean apiSignInverted = false;
+    private boolean sysfsSignInverted = false;
 
     // Throttle hysteresis + wall-clock debounce state (prevents intermittent blinking at any poll rate!)
     private boolean throttledLatched = false;
@@ -408,10 +409,10 @@ public final class PowerCollector {
             long cc = batteryManager.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
             long validAvg = (curAvg != Long.MIN_VALUE && curAvg != Integer.MIN_VALUE) ? curAvg : 0L;
             if (curNow != Long.MIN_VALUE && curNow != Integer.MIN_VALUE) {
-                snap.iBatUa = normalizeCurrentUa(curNow, validAvg, status, plugged, snap.socPercent);
+                snap.iBatUa = normalizeCurrentUa(curNow, validAvg, status, plugged, snap.socPercent, false, snap.vBatUv, snap.vOcvUv);
             }
             if (curAvg != Long.MIN_VALUE && curAvg != Integer.MIN_VALUE) {
-                snap.iBatAvgUa = normalizeCurrentUa(curAvg, curAvg, status, plugged, snap.socPercent);
+                snap.iBatAvgUa = normalizeCurrentUa(curAvg, curAvg, status, plugged, snap.socPercent, false, snap.vBatUv, snap.vOcvUv);
             }
             if (cc > 0) snap.chargeCounterUah = cc;
         }
@@ -811,9 +812,9 @@ public final class PowerCollector {
         if (uaNow != NativeCore.SYSFS_ERR && Math.abs(uaNow) >= 1_000L) {
             batteryUsesMicroAmps = true;
             long vAvg = (uaAvg != NativeCore.SYSFS_ERR) ? uaAvg : 0L;
-            snap.iBatUa = normalizeCurrentUa(uaNow, vAvg, status, snap.pluggedType, snap.socPercent);
+            snap.iBatUa = normalizeCurrentUa(uaNow, vAvg, status, snap.pluggedType, snap.socPercent, true, snap.vBatUv, snap.vOcvUv);
             if (uaAvg != NativeCore.SYSFS_ERR) {
-                snap.iBatAvgUa = normalizeCurrentUa(uaAvg, uaAvg, status, snap.pluggedType, snap.socPercent);
+                snap.iBatAvgUa = normalizeCurrentUa(uaAvg, uaAvg, status, snap.pluggedType, snap.socPercent, true, snap.vBatUv, snap.vOcvUv);
             }
             anyRead = true;
         }
@@ -923,10 +924,10 @@ public final class PowerCollector {
             if (cap >= 0 && cap <= 100) snap.socPercent = (int) cap;
             long validAvg = (iAvg != Long.MIN_VALUE) ? iAvg : 0L;
             if (iNow != Long.MIN_VALUE) {
-                snap.iBatUa = normalizeCurrentUa(iNow, validAvg, effStatus, snap.pluggedType, snap.socPercent);
+                snap.iBatUa = normalizeCurrentUa(iNow, validAvg, effStatus, snap.pluggedType, snap.socPercent, true, snap.vBatUv, snap.vOcvUv);
             }
             if (iAvg != Long.MIN_VALUE) {
-                snap.iBatAvgUa = normalizeCurrentUa(iAvg, iAvg, effStatus, snap.pluggedType, snap.socPercent);
+                snap.iBatAvgUa = normalizeCurrentUa(iAvg, iAvg, effStatus, snap.pluggedType, snap.socPercent, true, snap.vBatUv, snap.vOcvUv);
             }
             long temp = parseLong(batSrc.get("POWER_SUPPLY_TEMP"), Long.MIN_VALUE);
             if (temp != Long.MIN_VALUE) snap.tempDeciC = (int) temp;
@@ -2482,7 +2483,8 @@ public final class PowerCollector {
         return abs;
     }
 
-    private long normalizeCurrentUa(long raw, long rawAvg, int status, int plugged, int socPct) {
+    private long normalizeCurrentUa(long raw, long rawAvg, int status, int plugged, int socPct,
+                                    boolean fromSysfs, long vBatUv, long vOcvUv) {
         long abs = Math.abs(raw);
         long absAvg = Math.abs(rawAvg);
         if (abs >= 15_000L || absAvg >= 15_000L) {
@@ -2498,12 +2500,23 @@ public final class PowerCollector {
                 abs = Math.abs(raw);
             }
         }
-        // Auto-detect inverted-sign HALs (positive while unplugged discharging -> flip sign everywhere)
+        // Auto-detect sign convention INDEPENDENTLY for Android BatteryManager API vs Linux sysfs!
+        // (On Google Pixel / Tensor, BatteryManager and sysfs power_supply/battery/current_now have OPPOSITE signs!)
         if (status == BatteryManager.BATTERY_STATUS_DISCHARGING && plugged == 0 && abs >= 40_000L) {
-            if (raw > 0) batterySignInverted = true;
-            else batterySignInverted = false;
+            boolean inv = (raw > 0);
+            if (fromSysfs) sysfsSignInverted = inv;
+            else apiSignInverted = inv;
+        } else if (status == BatteryManager.BATTERY_STATUS_CHARGING && plugged != 0 && abs >= 200_000L) {
+            // Unambiguous physical charging proof: V_bat strictly above V_OCV (+40mV) or heavy fast-charge current (>=1.2A)
+            boolean physicallyCharging = (vOcvUv > 2_500_000L && vBatUv > vOcvUv + 40_000L) || abs >= 1_200_000L;
+            if (physicallyCharging) {
+                boolean inv = (raw < 0);
+                if (fromSysfs) sysfsSignInverted = inv;
+                else apiSignInverted = inv;
+            }
         }
-        if (batterySignInverted) raw = -raw;
+        boolean inverted = fromSysfs ? sysfsSignInverted : apiSignInverted;
+        if (inverted) raw = -raw;
         if (status == BatteryManager.BATTERY_STATUS_DISCHARGING && plugged == 0) {
             return -abs;
         }
