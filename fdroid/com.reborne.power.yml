@@ -17,12 +17,12 @@ Builds:
     versionCode: 1
     commit: 74bdae242a59b762b2f2860f689c9d13eb4a22dfee96be74a6df5fb18df3450e
     output: build/reborne-unsigned.apk
-    build:
-      - UNSIGNED=1 ANDROID_HOME=$$SDK$$ ANDROID_NDK_HOME=$$NDK$$ ./build.sh
+    build: UNSIGNED=1 ANDROID_HOME=$$SDK$$ ANDROID_NDK_HOME=$$NDK$$ ./build.sh
     ndk: 27.2.12479018
 
 AutoUpdateMode: Version v%v
-UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
-UpdateCheckData: AndroidManifest.xml|android:versionCode="(\d+)"|.|android:versionName="([^"]+)"
+UpdateCheckMode: HTTP
+UpdateCheckData: 
+  https://raw.githubusercontent.com/toto777888/Reborne/main/AndroidManifest.xml|android:versionCode="(\d+)"|.|android:versionName="([^"]+)"
 CurrentVersion: 1.0.0
 CurrentVersionCode: 1
