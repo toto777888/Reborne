@@ -67,6 +67,14 @@ public final class WidgetUpdater {
                 rv.setTextViewText(R.id.w_mini_sub, "Bat " + Fmt.sw1(s.pBatMw) + " • Sys " + Fmt.w1(s.pSysMw) + es);
                 rv.setTextColor(R.id.w_mini_sub, 0xFF94A3B8);
             }
+        } else if (s.rtxActive) {
+            String main = s.rtxTransferring && s.pRtxMw > 0
+                    ? ("⚡ TX " + (s.rtxMeasured ? "" : "~") + Fmt.w2(s.pRtxMw))
+                    : ("⚡ " + I18n.t("Qi TX prêt", "Qi TX ready"));
+            rv.setTextViewText(R.id.w_mini_main, main);
+            rv.setTextColor(R.id.w_mini_main, 0xFFA78BFA);
+            rv.setTextViewText(R.id.w_mini_sub, "Bat -" + Fmt.w1(s.pBatOutMw) + " • Sys " + Fmt.w1(s.pSysMw));
+            rv.setTextColor(R.id.w_mini_sub, 0xFF94A3B8);
         } else {
             rv.setTextViewText(R.id.w_mini_main, "🔋 " + Fmt.w2(s.pSysMw));
             rv.setTextColor(R.id.w_mini_main, 0xFFF43F5E);
@@ -95,6 +103,11 @@ public final class WidgetUpdater {
         if (s.plugged) {
             rv.setTextViewText(R.id.w_full_in_w, (s.pInMw > 0 || s.hasLiveInputCurrent) ? ((s.pInEstimated ? "~" : "") + Fmt.w(s.pInMw)) : "—W");
             rv.setTextViewText(R.id.w_full_in_sub, Fmt.v2(s.vInUv) + "•" + ((s.iInUa > 0 || s.hasLiveInputCurrent) ? Fmt.a2(s.iInUa) : "—"));
+        } else if (s.rtxActive) {
+            rv.setTextViewText(R.id.w_full_in_w, s.rtxTransferring && s.pRtxMw > 0
+                    ? ((s.rtxMeasured ? "" : "~") + Fmt.w(s.pRtxMw))
+                    : I18n.t("PRÊT", "READY"));
+            rv.setTextViewText(R.id.w_full_in_sub, I18n.t("Qi TX (Inversé)", "Qi TX (Reverse)"));
         } else {
             rv.setTextViewText(R.id.w_full_in_w, "0.0W");
             rv.setTextViewText(R.id.w_full_in_sub, I18n.t("Débranché", "Unplugged"));

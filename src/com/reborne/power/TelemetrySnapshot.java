@@ -77,6 +77,14 @@ public final class TelemetrySnapshot {
         return effPmicPermille >= 0 && (!hasBuckOutput || pInEstimated);
     }
 
+    // Reverse Wireless Charging (Qi TX / Battery Share / PowerShare)
+    public boolean rtxActive;
+    public boolean rtxTransferring;
+    public boolean rtxMeasured;
+    public long pRtxMw;
+    public long vRtxUv;
+    public long iRtxUa;
+
     // Protocols Negotiated
     public String activeProtocol = "Sur batterie";
     public String chargeType = "";

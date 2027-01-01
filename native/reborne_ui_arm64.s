@@ -925,7 +925,7 @@ Java_com_reborne_power_NativeCore_nativeUiUpdateTelemetry:
     mov     x0, x19
     mov     x1, x20
     mov     w2, #0
-    mov     w3, #56
+    mov     w3, #58
     blr     x9
 
     adrp    x9, g_has_tel
@@ -1912,8 +1912,10 @@ render_tab0:
     beq     .Lt0_c1_h_nc
     add     w10, w10, #188              // +188 for Buck CPU / Boost Display row
 .Lt0_c1_h_nc:
-    // Unplugged & !flowFullHw -> compact 2-tier active battery schematic + SoC
+    // Unplugged & !flowFullHw & !RTX -> compact 2-tier active battery schematic + SoC
     tst     x23, #1                     // plugged?
+    bne     .Lt0_c1_h_pl
+    tst     x23, #0x08000000            // RTX_ACTIVE (Reverse Qi TX)?
     bne     .Lt0_c1_h_pl
     tst     w24, #512                   // flowFullHw?
     beq     .Lt0_c1_h_unpl
@@ -2434,6 +2436,8 @@ render_tab0:
     // [sp+236]=fetClosed, [sp+232]=inCol, [sp+228]=botY, [sp+224]=dualCharger
     tst     x23, #1
     bne     .Lt0_det_main
+    tst     x23, #0x08000000            // RTX_ACTIVE -> show Qi TX schematic even when unplugged!
+    bne     .Lt0_det_main
     tst     w24, #512                   // flowFullHw?
     beq     .Lt0_det_unpl               // Active-only & unplugged -> sleek 2-tier battery schematic!
 
@@ -2441,13 +2445,15 @@ render_tab0:
     tst     x23, #1
     cset    w27, ne                     // pluggedFlag
 
-    // inCol: Dim if unplugged, Violet if wireless, Cyan if USB
+    // inCol: Violet if wireless OR RTX_ACTIVE, Cyan if USB, Dim if unplugged & !RTX
     tst     x23, #2
     ldr     w26, =C_CYAN
     ldr     w9, =C_VIO
     csel    w26, w9, w26, ne
     cbnz    w27, .Lt0_d_incol_ok
+    tst     x23, #0x08000000
     ldr     w26, =C_DIM
+    csel    w26, w9, w26, ne
 .Lt0_d_incol_ok:
     str     w26, [sp, #232]
 
@@ -2615,12 +2621,17 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Dual Source Right: BOBINE QI SANS-FIL (x=564, y+106, w=440, h=152)
+    // Dual Source Right: BOBINE QI SANS-FIL / QI INVERSÉ (TX) (x=564, y+106, w=440, h=152)
     mov     w9, #0
+    tst     x23, #0x08000000            // RTX_ACTIVE?
+    bne     .Lt0_du_qi_rtx_on
     tst     x23, #1
     beq     .Lt0_du_qi_col
     tst     x23, #2
     cset    w9, ne                      // qiActive = plugged && wireless
+    b       .Lt0_du_qi_col
+.Lt0_du_qi_rtx_on:
+    mov     w9, #2                      // 2 = RTX Reverse Qi TX active!
 .Lt0_du_qi_col:
     mov     w0, #564
     add     w1, w20, #106
@@ -2638,8 +2649,11 @@ render_tab0:
 
     mov     w0, #784
     add     w1, w20, #120
-    adr     x2, .Ls_bob_qi_s
     fmov    w9, s20
+    cmp     w9, #2
+    adr     x2, .Ls_bob_qi_s
+    adr     x10, .Ls_qi_rtx_s
+    csel    x2, x10, x2, eq
     cmp     w9, #0
     ldr     w3, =C_VIO
     ldr     w10, =C_DIM
@@ -2661,6 +2675,8 @@ render_tab0:
     mov     x0, sp
     fmov    w9, s20
     cbz     w9, .Lt0_du_qoff_t
+    cmp     w9, #2
+    beq     .Lt0_du_qrtx_t
     tst     x23, #4                     // hasLiveVbus?
     bne     .Lt0_du_qv_nt
     mov     w10, #'~'
@@ -2682,6 +2698,34 @@ render_tab0:
     ldr     x1, [x22, #24]
     mov     w2, #0
     bl      fmt_watts
+    b       .Lt0_du_qv_dr
+.Lt0_du_qrtx_t:
+    tst     x23, #0x20000000            // RTX_TRANSFERRING?
+    beq     .Lt0_du_qrtx_rdy
+    ldr     x1, [x22, #456]             // vRtxUv (measured coil voltage if > 0)
+    ldr     x10, =1000000
+    cmp     x1, x10
+    blt     .Lt0_du_qrtx_pw
+    mov     x10, #10000
+    sdiv    x1, x1, x10
+    mov     w2, #2
+    mov     w3, #0
+    bl      fmt_dec
+    adr     x1, .Ls_v_dot
+    bl      fmt_str
+.Lt0_du_qrtx_pw:
+    tst     x23, #0x10000000            // RTX_MEASURED?
+    bne     .Lt0_du_qrtx_nt
+    mov     w10, #'~'
+    strb    w10, [x0], #1
+.Lt0_du_qrtx_nt:
+    ldr     x1, [x22, #448]             // pRtxMw
+    mov     w2, #0
+    bl      fmt_watts
+    b       .Lt0_du_qv_dr
+.Lt0_du_qrtx_rdy:
+    adr     x1, .Ls_rtx_pret
+    bl      fmt_str_tr
     b       .Lt0_du_qv_dr
 .Lt0_du_qoff_t:
     adr     x1, .Ls_en_veille
@@ -2710,13 +2754,27 @@ render_tab0:
     ldr     w5, [sp, #232]
     bl      ui_tint_box
 
-    // Line 1: "PORT USB-C • SC2730 USB-C / PD" or "BOBINE QI SANS-FIL • IDT P9412"
+    // Line 1: "PORT USB-C • ...", "BOBINE QI SANS-FIL • ...", or "QI INVERSÉ (TX) • ..."
     mov     x0, sp
+    tst     x23, #1
+    bne     .Lt0_d_src1_pl
+    tst     x23, #0x08000000            // unplugged && RTX_ACTIVE
+    bne     .Lt0_d_rtx_hdr
+.Lt0_d_src1_pl:
     tst     x23, #2
     bne     .Lt0_d_qi
     adr     x1, .Ls_port_usbc
     bl      fmt_str_tr
     mov     w0, #7
+    bl      get_str
+    mov     x1, x0
+    mov     x0, sp
+    bl      .Ls_append_end
+    b       .Lt0_d_src1
+.Lt0_d_rtx_hdr:
+    adr     x1, .Ls_qi_rtx_pfx
+    bl      fmt_str_tr
+    mov     w0, #12
     bl      get_str
     mov     x1, x0
     mov     x0, sp
@@ -2739,7 +2797,7 @@ render_tab0:
     mov     w5, #1
     bl      ui_text
 
-    // Line 2: "4.63V • ~959 mA • ~4.45 W" (prefix ~ on EVERY estimated field!)
+    // Line 2: "4.63V • ~959 mA • ~4.45 W" or Reverse Qi TX power
     mov     x0, sp
     tst     x23, #1
     beq     .Lt0_d_src2_unpl
@@ -2779,16 +2837,37 @@ render_tab0:
     bl      fmt_watts
     b       .Lt0_d_src2_dr
 .Lt0_d_src2_unpl:
+    tst     x23, #0x08000000
+    bne     .Lt0_d_src2_rtx
     adr     x1, .Ls_debr
+    bl      fmt_str_tr
+    b       .Lt0_d_src2_dr
+.Lt0_d_src2_rtx:
+    tst     x23, #0x20000000
+    beq     .Lt0_d_src2_rtx_rdy
+    tst     x23, #0x10000000
+    bne     .Lt0_d_src2_rtx_nt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_d_src2_rtx_nt:
+    ldr     x1, [x22, #448]
+    mov     w2, #0
+    bl      fmt_watts
+    b       .Lt0_d_src2_dr
+.Lt0_d_src2_rtx_rdy:
+    adr     x1, .Ls_rtx_pret
     bl      fmt_str_tr
 .Lt0_d_src2_dr:
     mov     w0, #540
     add     w1, w20, #156
     mov     x2, sp
-    tst     x23, #1
     ldr     w3, =C_TXT
+    tst     x23, #1
+    bne     .Lt0_d_src2_c_ok
+    tst     x23, #0x08000000
     ldr     w9, =C_DIM
     csel    w3, w3, w9, ne
+.Lt0_d_src2_c_ok:
     mov     w4, #1
     mov     w5, #1
     bl      ui_text
@@ -2836,6 +2915,12 @@ render_tab0:
     ldr     w4, [sp, #232]
     ldr     w5, [sp, #244]              // buckActive
     cbnz    w5, .Lt0_s_inw
+    tst     x23, #0x08000000            // RTX_ACTIVE -> upward Violet beads from Buck to Qi TX!
+    beq     .Lt0_s_inw_dash
+    ldr     w4, =C_VIO
+    mov     w5, #3                      // active + reverse (upward)
+    b       .Lt0_s_inw
+.Lt0_s_inw_dash:
     mov     w5, #8                      // dashed when unplugged in Full-HW
 .Lt0_s_inw:
     bl      ui_flow_wire
@@ -2847,7 +2932,9 @@ render_tab0:
     cbz     w9, .Lt0_s_inw_d_off
     tst     x23, #2                     // wireless?
     bne     .Lt0_s_inw_d_qi
-    // USB active (left): draw Qi standby dashed first, then USB active L-bus ON TOP
+    // USB active (left): if RTX_ACTIVE, animate upward Violet bus to Qi TX, else Qi dashed
+    tst     x23, #0x08000000
+    bne     .Lt0_s_inw_d_urtx
     mov     w0, #784
     add     w1, w20, #258
     add     w2, w20, #292
@@ -2856,6 +2943,17 @@ render_tab0:
     ldr     w5, =C_DIM
     mov     w6, #8
     bl      ui_flow_bus
+    b       .Lt0_s_inw_d_ub
+.Lt0_s_inw_d_urtx:
+    mov     w0, #540
+    add     w1, w20, #292
+    add     w2, w20, #292
+    mov     w3, #784
+    add     w4, w20, #258
+    ldr     w5, =C_VIO
+    mov     w6, #1
+    bl      ui_flow_bus
+.Lt0_s_inw_d_ub:
     mov     w0, #296
     add     w1, w20, #258
     add     w2, w20, #292
@@ -2885,7 +2983,7 @@ render_tab0:
     bl      ui_flow_bus
     b       .Lt0_s_inw_done
 .Lt0_s_inw_d_off:
-    // Unplugged in Full-HW: both USB (296) & Qi (784) dashed into center Buck (540)
+    // Unplugged: USB dashed; if RTX_ACTIVE animate Violet bus UPWARD from Buck (540,y+328) -> Qi TX (784,y+258)!
     mov     w0, #296
     add     w1, w20, #258
     add     w2, w20, #292
@@ -2894,6 +2992,8 @@ render_tab0:
     ldr     w5, =C_DIM
     mov     w6, #8
     bl      ui_flow_bus
+    tst     x23, #0x08000000
+    bne     .Lt0_s_inw_d_rtx
     mov     w0, #784
     add     w1, w20, #258
     add     w2, w20, #292
@@ -2901,6 +3001,16 @@ render_tab0:
     add     w4, w20, #292
     ldr     w5, =C_DIM
     mov     w6, #8
+    bl      ui_flow_bus
+    b       .Lt0_s_inw_done
+.Lt0_s_inw_d_rtx:
+    mov     w0, #540
+    add     w1, w20, #328
+    add     w2, w20, #292
+    mov     w3, #784
+    add     w4, w20, #258
+    ldr     w5, =C_VIO
+    mov     w6, #1
     bl      ui_flow_bus
 .Lt0_s_inw_done:
 
@@ -2911,20 +3021,22 @@ render_tab0:
     mov     w3, #174
     mov     w4, #28
     ldr     w9, [sp, #244]
-    cmp     w9, #0
+    cbnz    w9, .Lt0_sbk_c_emr
+    tst     x23, #0x08000000
+    ldr     w5, =C_DIM
+    ldr     w10, =C_VIO
+    csel    w5, w10, w5, ne
+    b       .Lt0_sbk_c_go
+.Lt0_sbk_c_emr:
     ldr     w5, =C_EMR
-    ldr     w10, =C_DIM
-    csel    w5, w5, w10, ne
+.Lt0_sbk_c_go:
+    fmov    s20, w5
     bl      ui_tint_box
 
     mov     w0, #540
     add     w1, w20, #344
     adr     x2, .Ls_pmic_buck
-    ldr     w9, [sp, #244]
-    cmp     w9, #0
-    ldr     w3, =C_EMR
-    ldr     w10, =C_DIM
-    csel    w3, w3, w10, ne
+    fmov    w3, s20
     mov     w4, #5
     mov     w5, #1
     bl      ui_text
@@ -2942,7 +3054,10 @@ render_tab0:
     mov     x0, sp
     ldr     w9, [sp, #244]
     cbnz    w9, .Lt0_sbk_on
+    tst     x23, #0x08000000
     adr     x1, .Ls_en_veille
+    adr     x10, .Ls_rtx_boost
+    csel    x1, x10, x1, ne
     bl      fmt_str_tr
     b       .Lt0_sbk_dr
 .Lt0_sbk_on:
@@ -3009,7 +3124,10 @@ render_tab0:
     adr     x1, .Ls_buck_w
     b       .Lt0_sbk_subgo
 .Lt0_sbk_vl:
+    tst     x23, #0x08000000
     adr     x1, .Ls_veille_w
+    adr     x10, .Ls_rtx_boost
+    csel    x1, x10, x1, ne
     b       .Lt0_sbk_subgo
 .Lt0_sbk_byp:
     adr     x1, .Ls_bypass_w
@@ -3052,6 +3170,12 @@ render_tab0:
     mov     w5, #1
     b       .Lt0_sstem_go
 .Lt0_sstem_off:
+    tst     x23, #0x08000000
+    beq     .Lt0_sstem_dim
+    ldr     w4, =C_VIO
+    mov     w5, #3                      // upward beads into PMIC Boost TX!
+    b       .Lt0_sstem_go
+.Lt0_sstem_dim:
     ldr     w4, =C_DIM
     mov     w5, #8
 .Lt0_sstem_go:
@@ -3249,7 +3373,9 @@ render_tab0:
     tst     x23, #2                     // wireless (Qi active)?
     bne     .Lt0_dc_dt_qi
 
-    // --- USB-C active (cx=296): draw Qi standby dashed first ---
+    // --- USB-C active (cx=296): draw Qi standby dashed OR active upward Violet RTX bus! ---
+    tst     x23, #0x08000000
+    bne     .Lt0_dc_dt_urtx
     mov     w0, #784
     add     w1, w20, #258
     add     w2, w20, #292
@@ -3258,6 +3384,17 @@ render_tab0:
     ldr     w5, =C_DIM
     mov     w6, #8
     bl      ui_flow_bus
+    b       .Lt0_dc_dt_uafter_q
+.Lt0_dc_dt_urtx:
+    mov     w0, #296
+    add     w1, w20, #292
+    add     w2, w20, #292
+    mov     w3, #784
+    add     w4, w20, #258
+    ldr     w5, =C_VIO
+    mov     w6, #1
+    bl      ui_flow_bus
+.Lt0_dc_dt_uafter_q:
     ldr     w9, [sp, #248]              // rightActive (pump / AFC HV)?
     cbnz    w9, .Lt0_dc_dt_usb_ron
     // Right IC standby dashed drop (784, y+292) -> (784, y+328)
@@ -3336,7 +3473,7 @@ render_tab0:
     b       .Lt0_dc_boxes
 
 .Lt0_dc_dt_unpl:
-    // --- Unplugged in Full-HW: clean dashed paths from BOTH USB (296) & Qi (784) ---
+    // --- Unplugged in Full-HW (or Reverse Qi TX active!): USB & Pump dashed; if RTX_ACTIVE animate Violet bus UPWARD from Buck (296,y+328) -> Qi TX (784,y+258)! ---
     mov     w0, #296
     add     w1, w20, #258
     mov     w2, #296
@@ -3345,6 +3482,15 @@ render_tab0:
     mov     w5, #8
     bl      ui_flow_wire
     mov     w0, #784
+    add     w1, w20, #292
+    mov     w2, #784
+    add     w3, w20, #328
+    ldr     w4, =C_DIM
+    mov     w5, #8
+    bl      ui_flow_wire
+    tst     x23, #0x08000000
+    bne     .Lt0_dc_dt_unpl_rtx
+    mov     w0, #784
     add     w1, w20, #258
     add     w2, w20, #292
     mov     w3, #296
@@ -3352,13 +3498,16 @@ render_tab0:
     ldr     w5, =C_DIM
     mov     w6, #8
     bl      ui_flow_bus
-    mov     w0, #784
-    add     w1, w20, #292
-    mov     w2, #784
-    add     w3, w20, #328
-    ldr     w4, =C_DIM
-    mov     w5, #8
-    bl      ui_flow_wire
+    b       .Lt0_dc_boxes
+.Lt0_dc_dt_unpl_rtx:
+    mov     w0, #296
+    add     w1, w20, #328
+    add     w2, w20, #292
+    mov     w3, #784
+    add     w4, w20, #258
+    ldr     w5, =C_VIO
+    mov     w6, #1
+    bl      ui_flow_bus
     b       .Lt0_dc_boxes
 
 .Lt0_dc_bus_r_on:
@@ -3403,7 +3552,10 @@ render_tab0:
     csel    w5, w10, w5, ne
     b       .Lt0_dc_bkgo
 .Lt0_dc_bkdim:
+    tst     x23, #0x08000000
     ldr     w5, =C_DIM
+    ldr     w10, =C_VIO
+    csel    w5, w10, w5, ne
 .Lt0_dc_bkgo:
     fmov    s20, w5
     bl      ui_tint_box
@@ -3429,7 +3581,10 @@ render_tab0:
     mov     x0, sp
     ldr     w28, [sp, #244]
     cbnz    w28, .Lt0_dc_bkv_on
+    tst     x23, #0x08000000
     adr     x1, .Ls_en_veille
+    adr     x10, .Ls_rtx_boost
+    csel    x1, x10, x1, ne
     bl      fmt_str_tr
     b       .Lt0_bk_m_dr
 .Lt0_dc_bkv_on:
@@ -3526,7 +3681,10 @@ render_tab0:
     adr     x1, .Ls_buck_w
     b       .Lt0_dc_bs_dr
 .Lt0_dc_bs_vl:
+    tst     x23, #0x08000000
     adr     x1, .Ls_veille_w
+    adr     x10, .Ls_rtx_boost
+    csel    x1, x10, x1, ne
     b       .Lt0_dc_bs_dr
 .Lt0_dc_bs_vs:
     adr     x1, .Ls_rail_vsys_s
@@ -3704,6 +3862,12 @@ render_tab0:
     mov     w5, #1
     b       .Lt0_dc_ul_go
 .Lt0_dc_ul_off:
+    tst     x23, #0x08000000
+    beq     .Lt0_dc_ul_dim
+    ldr     w4, =C_VIO
+    mov     w5, #3                      // active upward flow from Battery/V_SYS into PMIC Boost TX!
+    b       .Lt0_dc_ul_go
+.Lt0_dc_ul_dim:
     ldr     w4, =C_DIM
     mov     w5, #8
 .Lt0_dc_ul_go:
@@ -4414,6 +4578,8 @@ render_tab0:
     add     w1, w28, #198
     tst     x23, #1
     beq     .Lt0_rt_bat_m
+    tst     x23, #0x08000000
+    bne     .Lt0_rt_usb_rtx
     tst     x23, #2048
     bne     .Lt0_rt_pps
     ldr     w10, [sp, #240]
@@ -4424,6 +4590,9 @@ render_tab0:
     adr     x2, .Ls_rt_buck
     adr     x11, .Ls_rt_qi_buck
     csel    x2, x11, x2, ne
+    b       .Lt0_rt_dr
+.Lt0_rt_usb_rtx:
+    adr     x2, .Ls_rt_usb_rtx
     b       .Lt0_rt_dr
 .Lt0_rt_def:
     adr     x2, .Ls_rt_deficit
@@ -4438,7 +4607,10 @@ render_tab0:
     adr     x2, .Ls_rt_pps
     b       .Lt0_rt_dr
 .Lt0_rt_bat_m:
+    tst     x23, #0x08000000
     adr     x2, .Ls_rt_bat
+    adr     x11, .Ls_rt_rtx
+    csel    x2, x11, x2, ne
 .Lt0_rt_dr:
     ldr     w3, =C_SUB
     mov     w4, #4
@@ -5775,6 +5947,14 @@ render_tab0:
     ldr     x27, [x22, #152]
     cmp     x27, #0
     csel    x27, xzr, x27, lt           // loss
+    tst     x23, #1
+    bne     .Lt0_bar_sum
+    tst     x23, #0x08000000            // unplugged && RTX_ACTIVE -> Violet segment shows Qi TX power!
+    beq     .Lt0_bar_sum
+    ldr     x27, [x22, #448]            // pRtxMw
+    cmp     x27, #0
+    csel    x27, xzr, x27, lt
+.Lt0_bar_sum:
     add     x28, x25, x26
     add     x28, x28, x27
     cbz     x28, .Lt0_bar_lbl
@@ -5860,11 +6040,41 @@ render_tab0:
     bl      fmt_watts
     b       .Lt0_bl_dr
 .Lt0_bl_unpl:
+    tst     x23, #0x08000000
+    bne     .Lt0_bl_rtx
     adr     x1, .Ls_bat_to_sys
     bl      fmt_str_tr
     ldr     x1, [x22, #128]
     mov     w2, #0
     bl      fmt_watts
+    b       .Lt0_bl_dr
+.Lt0_bl_rtx:
+    adr     x1, .Ls_sys_sp
+    bl      fmt_str
+    tst     x23, #32
+    beq     .Lt0_bl_rtx_snt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_bl_rtx_snt:
+    ldr     x1, [x22, #128]
+    mov     w2, #0
+    bl      fmt_watts
+    adr     x1, .Ls_qitx_dot
+    bl      fmt_str
+    tst     x23, #0x20000000
+    beq     .Lt0_bl_rtx_rdy
+    tst     x23, #0x10000000
+    bne     .Lt0_bl_rtx_pnt
+    mov     w9, #'~'
+    strb    w9, [x0], #1
+.Lt0_bl_rtx_pnt:
+    ldr     x1, [x22, #448]
+    mov     w2, #0
+    bl      fmt_watts
+    b       .Lt0_bl_dr
+.Lt0_bl_rtx_rdy:
+    adr     x1, .Ls_rtx_pret
+    bl      fmt_str_tr
 .Lt0_bl_dr:
     mov     w0, #72
     add     w1, w20, #406
@@ -7127,6 +7337,11 @@ fmt_main_pmic_eta:
 .Ls_port_usbc_s:.asciz "PORT USB-C", "USB-C PORT"
 .Ls_bob_qi:     .asciz "BOBINE QI SANS-FIL • ", "WIRELESS QI COIL • "
 .Ls_bob_qi_s:   .asciz "BOBINE QI SANS-FIL", "WIRELESS QI COIL"
+.Ls_qi_rtx_s:   .asciz "QI INVERSÉ (TX)", "REVERSE QI (TX)"
+.Ls_qi_rtx_pfx: .asciz "QI INVERSÉ (TX) • ", "REVERSE QI (TX) • "
+.Ls_rtx_pret:   .asciz "PRÊT (TX)", "READY (TX)"
+.Ls_rtx_boost:  .asciz "BOOST TX", "TX BOOST"
+.Ls_qitx_dot:   .asciz " • Qi TX "
 .Ls_v_dot:      .asciz "V • "
 .Ls_dot_sp:     .asciz " • "
 .Ls_ri_dot:     .asciz " • Ri "
@@ -7173,6 +7388,8 @@ fmt_main_pmic_eta:
 .Ls_rt_deficit: .asciz "Routage : USB → Buck + Appoint Batterie → Rail V_SYS", "Routing: USB → Buck + Battery Assist → V_SYS Rail"
 .Ls_rt_pps:     .asciz "Routage : USB → Pompe 2:1 (Direct PPS) → Bat + Buck → V_SYS", "Routing: USB → 2:1 Pump (Direct PPS) → Bat + Buck → V_SYS"
 .Ls_rt_bat:     .asciz "Routage : Batterie → BATT-FET → Rail V_SYS (sur batterie)", "Routing: Battery → BATT-FET → V_SYS Rail (on battery)"
+.Ls_rt_rtx:     .asciz "Routage : Batterie → V_SYS + Boost → Bobine Qi (TX)", "Routing: Battery → V_SYS + Boost → Qi Coil (TX)"
+.Ls_rt_usb_rtx: .asciz "Routage : USB → Buck → V_SYS + Bat + Qi TX (Inversé)", "Routing: USB → Buck → V_SYS + Bat + Qi TX (Reverse)"
 .Ls_thr_hdr:    .asciz "CHARGE BRIDÉE PAR LE CHARGEUR (-", "CHARGING THROTTLED BY CHARGER (-"
 .Ls_pct_cp:     .asciz "%)"
 .Ls_ent_hdr:    .asciz "ENTRÉE (BORNE)", "INPUT (CHARGER)"
@@ -7279,7 +7496,7 @@ g_hits:         .skip 1280              // 64 * 20 bytes
 
 g_has_tel:      .skip 4
 .align 3
-g_tel:          .skip 448               // 56 * 8 bytes
+g_tel:          .skip 464               // 58 * 8 bytes
 g_str_off:      .skip 96                // 24 * 4 bytes
 g_str:          .skip 2048
 

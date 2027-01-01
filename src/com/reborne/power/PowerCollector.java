@@ -52,7 +52,9 @@ public final class PowerCollector {
             "elif [ \"$c\" = R ];then " +
             "for d in $P/*;do [ -r \"$d/uevent\" ]||continue;echo \"@PSY:${d##*/}\";cat \"$d/uevent\" 2>/dev/null;" +
             "for x in voltage_now current_now usb_type voltage_max input_current_limit constant_charge_current voltage_ocv;do [ -r \"$d/$x\" ]&&echo \"POWER_SUPPLY_$(echo $x|tr a-z A-Z)=$(h \"$d/$x\")\";done;done;" +
-            "for f in resistance resistance_avg charge_details charging_speed charge_stage charge_limit constant_charge_current constant_charge_voltage chg_temp batt_inbat_voltage_ocv batt_current_ua_now batt_current_ua_avg battery_cycle siop_level;do [ -r $P/battery/$f ]&&echo \"@BAT_$f:$(h $P/battery/$f)\";done;" +
+            "for f in resistance resistance_avg charge_details charging_speed charge_stage charge_limit constant_charge_current constant_charge_voltage chg_temp batt_inbat_voltage_ocv batt_current_ua_now batt_current_ua_avg battery_cycle siop_level wc_tx_en wc_tx_vout wc_tx_iout;do [ -r $P/battery/$f ]&&echo \"@BAT_$f:$(h $P/battery/$f)\";done;" +
+            "for rf in $P/wireless/rtx $P/wlc/rtx /sys/class/qcom-battery/wls_tx_en $P/wireless/reverse_chg_mode $P/wireless/tx_enable $P/wireless/tx_mode $P/wireless/reverse_mode;do [ -r \"$rf\" ]&&RV=$(h \"$rf\")&&[ -n \"$RV\" ]&&[ \"$RV\" != 0 ]&&echo \"@WLC_RTX:$RV\"&&break;done;" +
+            "[ -r $P/wireless/tx_vout ]&&echo \"@WLC_RTX_V:$(h $P/wireless/tx_vout)\";[ -r $P/wireless/tx_iout ]&&echo \"@WLC_RTX_I:$(h $P/wireless/tx_iout)\";[ -r $P/wireless/tx_power ]&&echo \"@WLC_RTX_P:$(h $P/wireless/tx_power)\";" +
             "for f in real_type pd_active quick_charge_type;do [ -r $P/usb/$f ]&&echo \"@USB_$f:$(h $P/usb/$f)\";done;" +
             "[ -r $P/usb/device/non_compliant_reasons ]&&echo \"@USB_non_compliant:$(h $P/usb/device/non_compliant_reasons)\";" +
             "[ -r /proc/stat ]&&echo \"@CPU_STAT:$(h /proc/stat)\";" +
@@ -572,10 +574,14 @@ public final class PowerCollector {
             if (!Float.isNaN(directGpuT)) snap.tempGpuC = directGpuT;
         }
 
+        // Parse reverse wireless charging (Qi TX / Battery Share / PowerShare) state BEFORE subsystem scaling
+        // so wireless TX power never inflates the phone's own system power consumption!
+        detectReverseWireless(snap, psyMap, extraFields);
+
         // Live Subsystem Estimation + Physics-Consistent Power Reconciliation!
-        // Only trust ASM's snap.pSysMw directly for scaling when unplugged or when a verified buck-output sensor exists.
-        boolean isUnpluggedDischarging = !snap.plugged && snap.pBatOutMw > 0;
-        long knownSysMw = (!snap.plugged || snap.hasBuckOutput) ? snap.pSysMw : 0L;
+        // Only trust ASM's snap.pSysMw directly for scaling when unplugged (and NOT reverse-Qi TX!) or when a verified buck-output sensor exists.
+        boolean isUnpluggedDischarging = !snap.plugged && !snap.rtxActive && snap.pBatOutMw > 0;
+        long knownSysMw = (!snap.plugged && !snap.rtxActive) || (snap.plugged && snap.hasBuckOutput) ? snap.pSysMw : 0L;
         String cpuStat = extraFields != null ? extraFields.get("CPU_STAT") : null;
         snap.subsystems = subsystemEstimator.estimate(snap.vBatUv, knownSysMw, isUnpluggedDischarging, hwBlPct, cpuStat);
         long modelSysMw = snap.subsystems != null ? snap.subsystems.totalMw : 0L;
@@ -651,6 +657,11 @@ public final class PowerCollector {
             }
         }
 
+        // Reconcile Reverse Wireless Charging (Qi TX / Battery Share / PowerShare) power split
+        if (snap.rtxActive) {
+            reconcileReverseWireless(snap, modelSysMw, hwBlPct, cpuStat);
+        }
+
         // Physical per-converter loss split when 2:1 Direct Charge Pump (PPS) runs in parallel with NVDC Buck:
         // - 2:1 Charge Pump carries P_bat at ~97% efficiency (loss ≈ 3.1% of P_bat)
         // - NVDC PMIC Buck ONLY carries P_sys (V_SYS rail) at ~90% efficiency (loss ≈ 11.1% of P_sys)
@@ -717,6 +728,24 @@ public final class PowerCollector {
         // Fallback protocols if sysfs didn't populate them
         if (snap.protocolBadges.isEmpty()) {
             populateFallbackProtocols(snap);
+        }
+        // Surface Reverse Wireless Charging (Qi TX) in protocol header / badges
+        if (snap.rtxActive) {
+            String txLabel = I18n.t("Qi Inversé (TX)", "Reverse Qi (TX)");
+            if (!snap.plugged) {
+                snap.activeProtocol = txLabel;
+                snap.protocolBadges.clear();
+                addUnique(snap.protocolBadges, I18n.t("Partage batterie", "Battery Share"));
+                if (snap.rtxTransferring && snap.pRtxMw > 0) {
+                    addUnique(snap.protocolBadges, "TX " + (snap.rtxMeasured ? "" : "~") + Fmt.w2(snap.pRtxMw));
+                } else {
+                    addUnique(snap.protocolBadges, I18n.t("TX prêt (attente)", "TX ready (standby)"));
+                }
+            } else {
+                addUnique(snap.protocolBadges, snap.rtxTransferring && snap.pRtxMw > 0
+                        ? ("Qi TX " + (snap.rtxMeasured ? "" : "~") + Fmt.w1(snap.pRtxMw))
+                        : txLabel);
+            }
         }
 
         // If no live VBUS and power clearly exceeds 5V/2A (10W) on AC, refine nominal HV VBUS (~9V) for realistic current
@@ -834,7 +863,8 @@ public final class PowerCollector {
                 current = new HashMap<>();
                 result.put(name, current);
             } else if (line.startsWith("@BAT_") || line.startsWith("@USB_") || line.startsWith("@THERM_")
-                    || line.startsWith("@BL") || line.startsWith("@GPU") || line.startsWith("@CPU_")) {
+                    || line.startsWith("@BL") || line.startsWith("@GPU") || line.startsWith("@CPU_")
+                    || line.startsWith("@WLC_")) {
                 int idx = line.indexOf(':');
                 if (idx > 0) extra.put(line.substring(1, idx), line.substring(idx + 1).trim());
             } else if (current != null) {
@@ -870,13 +900,13 @@ public final class PowerCollector {
 
     private void pollPipeThermal(Map<String, String> extraFields) {
         long now = SystemClock.elapsedRealtime();
-        if (now - lastPipeThermMs >= 4_000L) {
+        if (now - lastPipeThermMs >= 3_000L) {
             lastPipeThermMs = now;
             List<String> tl = sendCommand("T");
             if (tl != null) {
                 cachedPipeTherm.clear();
                 for (String line : tl) {
-                    if (line.startsWith("@THERM_") || line.startsWith("@BL_")) {
+                    if (line.startsWith("@THERM_") || line.startsWith("@BL_") || line.startsWith("@WLC_")) {
                         int idx = line.indexOf(':');
                         if (idx > 0) cachedPipeTherm.put(line.substring(1, idx), line.substring(idx + 1).trim());
                     }
@@ -2289,6 +2319,135 @@ public final class PowerCollector {
             return cs;
         }
         return Build.HARDWARE + " / " + Build.BOARD;
+    }
+
+    private void detectReverseWireless(TelemetrySnapshot snap, Map<String, Map<String, String>> psyMap,
+                                       Map<String, String> extra) {
+        boolean active = false;
+        boolean transferring = false;
+        long vUv = 0L, iUa = 0L, pMw = 0L;
+
+        // 1. Direct sysfs RTX signals from ADB/Root/Shizuku (Pixel P9221/P9412, Samsung PowerShare, Qualcomm, Xiaomi)
+        if (extra != null) {
+            long rtxVal = parseLong(extra.get("WLC_RTX"), 0);
+            if (rtxVal > 0) {
+                active = true;
+                if (rtxVal >= 2) transferring = true;
+            }
+            long wcTxEn = parseLong(extra.get("BAT_wc_tx_en"), 0);
+            if (wcTxEn > 0) active = true;
+            if ("1".equals(extra.get("WLC_RTX_TILE"))) active = true;
+
+            long rv = parseLong(extra.get("WLC_RTX_V"), 0);
+            if (rv <= 0) rv = parseLong(extra.get("BAT_wc_tx_vout"), 0);
+            if (rv > 0) vUv = normalizeVoltageUv(rv);
+
+            long ri = parseLong(extra.get("WLC_RTX_I"), 0);
+            if (ri <= 0) ri = parseLong(extra.get("BAT_wc_tx_iout"), 0);
+            if (ri > 0) iUa = normalizeUnsignedCurrentUa(ri);
+
+            long rp = parseLong(extra.get("WLC_RTX_P"), 0);
+            if (rp > 0) pMw = rp > 50_000L ? (rp / 1000L) : rp;
+        }
+
+        // 2. Check wireless power_supply uevent attributes if readable
+        if (psyMap != null) {
+            Map<String, String> wlc = firstPresent(psyMap, "wireless", "wlc");
+            if (wlc != null) {
+                if ("1".equals(wlc.get("POWER_SUPPLY_REVERSE_CHG_MODE"))
+                        || "1".equals(wlc.get("POWER_SUPPLY_TX_MODE"))
+                        || "1".equals(wlc.get("POWER_SUPPLY_RTX"))) {
+                    active = true;
+                }
+                if (active) {
+                    if (vUv <= 0) vUv = normalizeVoltageUv(parseLong(wlc.get("POWER_SUPPLY_VOLTAGE_NOW"), 0));
+                    if (iUa <= 0) iUa = normalizeUnsignedCurrentUa(parseLong(wlc.get("POWER_SUPPLY_CURRENT_NOW"), 0));
+                }
+            }
+        }
+
+        // 3. Direct ASM sysfs & Samsung System Settings fallback (works in zero-privilege STD API too!)
+        if (!active) {
+            long tx = NativeCore.readSysfsLong("/sys/class/power_supply/battery/wc_tx_en");
+            if (tx == NativeCore.SYSFS_ERR || tx <= 0) tx = NativeCore.readSysfsLong("/sys/class/power_supply/wireless/rtx");
+            if (tx == NativeCore.SYSFS_ERR || tx <= 0) tx = NativeCore.readSysfsLong("/sys/class/qcom-battery/wls_tx_en");
+            if (tx != NativeCore.SYSFS_ERR && tx > 0) {
+                active = true;
+                if (tx >= 2) transferring = true;
+                long tv = NativeCore.readSysfsLong("/sys/class/power_supply/battery/wc_tx_vout");
+                long ti = NativeCore.readSysfsLong("/sys/class/power_supply/battery/wc_tx_iout");
+                if (tv != NativeCore.SYSFS_ERR && tv > 0) vUv = normalizeVoltageUv(tv);
+                if (ti != NativeCore.SYSFS_ERR && ti > 0) iUa = normalizeUnsignedCurrentUa(ti);
+            }
+        }
+        if (!active) {
+            try {
+                int samTx = android.provider.Settings.System.getInt(appCtx.getContentResolver(), "wireless_power_sharing", 0);
+                if (samTx == 1) active = true;
+            } catch (Throwable ignored) {}
+        }
+
+        // Cannot simultaneously receive Qi wireless power and transmit reverse Qi on the same coil
+        boolean receivingWlc = snap.plugged && ((snap.pluggedType & BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0);
+        if (receivingWlc) active = false;
+
+        snap.rtxActive = active;
+        if (!active) return;
+
+        snap.vRtxUv = vUv;
+        snap.iRtxUa = iUa;
+        if (pMw <= 0 && vUv > 1_000_000L && iUa > 10_000L) {
+            pMw = (vUv / 1000L) * (iUa / 1000L) / 1000L;
+        }
+        if (pMw > 0) {
+            snap.pRtxMw = pMw;
+            snap.rtxMeasured = true;
+            snap.rtxTransferring = pMw >= 250L;
+        } else {
+            snap.rtxTransferring = transferring;
+        }
+    }
+
+    private void reconcileReverseWireless(TelemetrySnapshot snap, long modelSysMw, int hwBlPct, String cpuStat) {
+        long baseSysMw = Math.max(250L, modelSysMw);
+        if (snap.rtxMeasured && snap.pRtxMw > 0) {
+            // Hardware measured TX output power -> subtract boost input (~pRtxMw / 0.82) from total drain
+            long rtxDrawMw = (snap.pRtxMw * 100L + 41L) / 82L;
+            if (!snap.plugged && snap.pBatOutMw > rtxDrawMw + 100L) {
+                snap.pSysMw = snap.pBatOutMw - rtxDrawMw;
+                snap.pSysEstimated = true;
+                snap.subsystems = subsystemEstimator.estimate(snap.vBatUv, snap.pSysMw, false, hwBlPct, cpuStat);
+            } else if (snap.plugged && snap.pSysMw > rtxDrawMw + 150L) {
+                snap.pSysMw = snap.pSysMw - rtxDrawMw;
+                snap.pSysEstimated = true;
+            }
+            return;
+        }
+
+        // Physics-based estimation when wireless IC sysfs is SELinux-blocked (e.g. Pixel 6 Pro in ADB mode):
+        // Unplugged: total battery drain P_bat_out = P_sys (phone) + P_rtx_draw (Qi TX coil + boost)
+        if (!snap.plugged && snap.pBatOutMw > 0) {
+            long excessMw = snap.pBatOutMw - baseSysMw;
+            if (excessMw >= 350L) {
+                snap.pRtxMw = excessMw;
+                snap.rtxTransferring = true;
+                snap.pSysMw = Math.max(150L, snap.pBatOutMw - excessMw);
+                snap.pSysEstimated = true;
+            } else {
+                // Reverse Qi armed & waiting for a device on the back coil (low standby ping draw)
+                snap.pRtxMw = Math.max(0L, excessMw);
+                snap.rtxTransferring = false;
+                snap.pSysMw = snap.pBatOutMw;
+                snap.pSysEstimated = false;
+            }
+        } else if (snap.plugged && snap.pSysMw > baseSysMw + 450L) {
+            // Simultaneous wired USB charging + Reverse Qi TX (supported on Pixel Battery Share!)
+            long excessMw = snap.pSysMw - baseSysMw;
+            snap.pRtxMw = excessMw;
+            snap.rtxTransferring = true;
+            snap.pSysMw = baseSysMw;
+            snap.pSysEstimated = true;
+        }
     }
 
     private void computeChargeRateAndEta(TelemetrySnapshot snap) {

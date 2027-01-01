@@ -102,6 +102,12 @@ public final class MonitorService extends Service {
                 String ws = (s.isThrottled && s.throttlePercent > 0) ? (" • ⚠-" + s.throttlePercent + "%") : "";
                 title = "In " + Fmt.w2(s.pInMw) + " (" + Fmt.v2(s.vInUv) + ") • Bat " + Fmt.sw2(s.pBatMw) + es + ws;
                 body = "Sys " + Fmt.w2(s.pSysMw) + " • " + s.activeProtocol + " • " + s.socPercent + "% • " + Fmt.d1(s.tempDeciC) + "°C";
+            } else if (s.rtxActive) {
+                String txStr = s.rtxTransferring && s.pRtxMw > 0
+                        ? ((s.rtxMeasured ? "" : "~") + Fmt.w2(s.pRtxMw))
+                        : I18n.t("Prêt", "Ready");
+                title = "Qi TX " + txStr + " • Sys " + (s.pSysEstimated ? "~" : "") + Fmt.w2(s.pSysMw) + " • Bat -" + Fmt.w2(s.pBatOutMw);
+                body = I18n.t("Partage batterie • ", "Battery Share • ") + s.socPercent + "% • " + Fmt.d1(s.tempDeciC) + "°C";
             } else {
                 title = I18n.t("Conso Tel ", "Phone Draw ") + Fmt.w2(s.pSysMw) + " (" + Fmt.v2(s.vBatUv) + " • " + (Math.abs(s.iBatUa) / 1000L) + "mA)";
                 body = I18n.t("Batterie ", "Battery ") + s.socPercent + "% • " + Fmt.d1(s.tempDeciC) + "°C" + (s.rBatMohm > 0 ? (" • Ri " + s.rBatMohm + "mΩ") : "");

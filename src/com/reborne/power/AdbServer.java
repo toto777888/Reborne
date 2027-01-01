@@ -56,7 +56,7 @@ public final class AdbServer {
     private static final String[] BAT_KEYS = {"resistance", "resistance_avg", "charge_details", "charging_speed",
             "charge_stage", "charge_limit", "constant_charge_current", "constant_charge_voltage",
             "chg_temp", "batt_inbat_voltage_ocv", "batt_current_ua_now", "batt_current_ua_avg",
-            "battery_cycle", "siop_level"};
+            "battery_cycle", "siop_level", "wc_tx_en", "wc_tx_vout", "wc_tx_iout"};
     private static final File[] BAT_FILES = new File[BAT_KEYS.length];
     private static final String[] USB_KEYS = {"real_type", "pd_active", "quick_charge_type"};
     private static final File[] USB_FILES = new File[USB_KEYS.length];
@@ -518,10 +518,35 @@ public final class AdbServer {
             if (!gpuTmu.isEmpty()) sharedSb.append("@GPU_TMU:").append(gpuTmu).append('\n');
             String secApT = readFirstLineLocked(new File("/sys/devices/virtual/sec/sec-ap-thermistor/temperature"));
             if (!secApT.isEmpty()) sharedSb.append("@CPU_SEC_T:").append(secApT).append('\n');
+            // Reverse wireless charging (Qi TX / Battery Share / PowerShare) direct sysfs sensors (0 fork!)
+            String[] rtxEnPaths = {
+                    "/sys/class/power_supply/wireless/rtx",
+                    "/sys/class/power_supply/wlc/rtx",
+                    "/sys/class/qcom-battery/wls_tx_en",
+                    "/sys/class/power_supply/wireless/reverse_chg_mode",
+                    "/sys/class/power_supply/wireless/tx_enable",
+                    "/sys/class/power_supply/wireless/tx_mode",
+                    "/sys/class/power_supply/wireless/reverse_mode"
+            };
+            for (String rp : rtxEnPaths) {
+                String rv = readFirstLineLocked(new File(rp));
+                if (!rv.isEmpty() && !"0".equals(rv)) {
+                    sharedSb.append("@WLC_RTX:").append(rv).append('\n');
+                    String tv = readFirstLineLocked(new File("/sys/class/power_supply/wireless/tx_vout"));
+                    if (tv.isEmpty()) tv = readFirstLineLocked(new File("/sys/class/power_supply/wireless/voltage_now"));
+                    String ti = readFirstLineLocked(new File("/sys/class/power_supply/wireless/tx_iout"));
+                    if (ti.isEmpty()) ti = readFirstLineLocked(new File("/sys/class/power_supply/wireless/current_now"));
+                    String tp = readFirstLineLocked(new File("/sys/class/power_supply/wireless/tx_power"));
+                    if (!tv.isEmpty()) sharedSb.append("@WLC_RTX_V:").append(tv).append('\n');
+                    if (!ti.isEmpty()) sharedSb.append("@WLC_RTX_I:").append(ti).append('\n');
+                    if (!tp.isEmpty()) sharedSb.append("@WLC_RTX_P:").append(tp).append('\n');
+                    break;
+                }
+            }
             String ged = readFirstLineLocked(new File("/sys/kernel/ged/hal/gpu_utilization"));
             if (!ged.isEmpty()) sharedSb.append("@GPU_GED:").append(ged).append('\n');
-            // Refresh official ThermalHAL cooling devices & hot sensors asynchronously every 4s (0ms live latency!)
-            if (!thermalPollInFlight && now - lastThermalPollMs >= 4_000L) {
+            // Refresh official ThermalHAL cooling devices, hot sensors & BatteryShare QSTile asynchronously every 3s (0ms live latency!)
+            if (!thermalPollInFlight && now - lastThermalPollMs >= 3_000L) {
                 thermalPollInFlight = true;
                 lastThermalPollMs = now;
                 Thread tt = new Thread(() -> {
@@ -564,7 +589,8 @@ public final class AdbServer {
             "if(hc)c=c\"cpu=\"sprintf(\"%.1f\",tc)\",\";if(hg)c=c\"gpu=\"sprintf(\"%.1f\",tg)\",\";if(ht)c=c\"tpu=\"sprintf(\"%.1f\",tt)\",\";" +
             "if(hm)c=c\"pmic=\"sprintf(\"%.1f\",tm)\",\";if(hp)c=c\"pump=\"sprintf(\"%.1f\",tp)\",\";if(hq)c=c\"qi=\"sprintf(\"%.1f\",tq)\",\";" +
             "if(hs)c=c\"skin=\"sprintf(\"%.1f\",ts)\",\";if(hd)c=c\"disp=\"sprintf(\"%.1f\",td)\",\";if(c)print \"@THERM_CHIPS:\"c}'; " +
-            "DB=$(dumpsys display 2>/dev/null|grep -m1 -E 'Display Brightness=|mBrightnessState=|mScreenBrightness='|sed -E 's/.*(Display Brightness|mBrightnessState|mScreenBrightness)=([0-9.]+).*/\\2/');[ -n \"$DB\" ]&&echo \"@BL_DISP:$DB\"";
+            "DB=$(dumpsys display 2>/dev/null|grep -m1 -E 'Display Brightness=|mBrightnessState=|mScreenBrightness='|sed -E 's/.*(Display Brightness|mBrightnessState|mScreenBrightness)=([0-9.]+).*/\\2/');[ -n \"$DB\" ]&&echo \"@BL_DISP:$DB\"; " +
+            "RTX=$(dumpsys activity service com.android.systemui/com.android.systemui.SystemUIService QSTileHost 2>/dev/null|grep -iE 'BatteryShare|PowerShare|Reverse.*Tile|WlcTx'|grep -E 'state=2|value=true'|head -n1);[ -n \"$RTX\" ]&&echo \"@WLC_RTX_TILE:1\"";
     }
 
     private static String queryThermalHal() {

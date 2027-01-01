@@ -45,7 +45,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private PowerCollector collector;
     private ConsumptionAnalyzer consoAnalyzer;
 
-    private final long[] telBuf = new long[56];
+    private final long[] telBuf = new long[58];
     private final StringBuilder strBuilder = new StringBuilder(1024);
 
     private volatile boolean active, surfaceReady, pendingElevReset, hasFlow;
@@ -557,9 +557,14 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         telBuf[53] = s.effBuckPermille;
         telBuf[54] = s.pLossPumpMw;
         telBuf[55] = s.effPumpPermille;
+        telBuf[56] = s.pRtxMw;
+        telBuf[57] = s.vRtxUv;
         if (s.brightnessMeasured) telBuf[0] |= 16777216L;
         if (s.gpuLoadEstimated) telBuf[0] |= 33554432L;
         if (s.cpuLoadMeasured) telBuf[0] |= 67108864L;
+        if (s.rtxActive) telBuf[0] |= 134217728L;
+        if (s.rtxMeasured) telBuf[0] |= 268435456L;
+        if (s.rtxTransferring) telBuf[0] |= 536870912L;
 
         String tcpc = "USB-C", chgBuck = "", mainPmic = "", cpuBuck = "", dispBoost = "", pump = I18n.t("Aucune", "None"), fg = "Fuel Gauge", soc = "SoC", wlcC = I18n.t("Bobine Qi", "Qi Coil"), fastIc = "";
         boolean hasPump = false, hasWlc = false;
@@ -624,7 +629,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         if (!fastIc.isEmpty()) telBuf[0] |= 1048576L;
         if (!cpuBuck.isEmpty()) telBuf[0] |= 2097152L;
         if (!dispBoost.isEmpty()) telBuf[0] |= 4194304L;
-        if (hasWlc || wlc) telBuf[0] |= 8388608L;
+        if (hasWlc || wlc || s.rtxActive) telBuf[0] |= 8388608L;
 
         StringBuilder chassisSb = new StringBuilder();
         if (!Float.isNaN(s.tempSkinC) || !Float.isNaN(s.tempDispC)) {
