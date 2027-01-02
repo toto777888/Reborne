@@ -69,7 +69,26 @@ public final class AdbServer {
     private static volatile String cachedDiscover = null;
     private static volatile String cachedThermalBlock = "";
     private static long lastThermalPollMs = 0L;
+    private static long lastQsTilePollMs = 0L;
+    private static volatile String cachedQsTileLine = "";
     private static volatile boolean thermalPollInFlight = false;
+    private static final File F_GPU_TMU = new File("/sys/kernel/gpu/gpu_tmu");
+    private static final File F_SEC_AP_T = new File("/sys/devices/virtual/sec/sec-ap-thermistor/temperature");
+    private static final File F_GPU_GED = new File("/sys/kernel/ged/hal/gpu_utilization");
+    private static final File F_RTX_V1 = new File("/sys/class/power_supply/wireless/tx_vout");
+    private static final File F_RTX_V2 = new File("/sys/class/power_supply/wireless/voltage_now");
+    private static final File F_RTX_I1 = new File("/sys/class/power_supply/wireless/tx_iout");
+    private static final File F_RTX_I2 = new File("/sys/class/power_supply/wireless/current_now");
+    private static final File F_RTX_P = new File("/sys/class/power_supply/wireless/tx_power");
+    private static final File[] F_RTX_EN = {
+            new File("/sys/class/power_supply/wireless/rtx"),
+            new File("/sys/class/power_supply/wlc/rtx"),
+            new File("/sys/class/qcom-battery/wls_tx_en"),
+            new File("/sys/class/power_supply/wireless/reverse_chg_mode"),
+            new File("/sys/class/power_supply/wireless/tx_enable"),
+            new File("/sys/class/power_supply/wireless/tx_mode"),
+            new File("/sys/class/power_supply/wireless/reverse_mode")
+    };
 
     private static final Binder serviceBinder = new Binder() {
         @Override
@@ -516,44 +535,44 @@ public final class AdbServer {
                     }
                 }
             }
-            String gpuTmu = readFirstLineLocked(new File("/sys/kernel/gpu/gpu_tmu"));
+            String gpuTmu = readFirstLineLocked(F_GPU_TMU);
             if (!gpuTmu.isEmpty()) sharedSb.append("@GPU_TMU:").append(gpuTmu).append('\n');
-            String secApT = readFirstLineLocked(new File("/sys/devices/virtual/sec/sec-ap-thermistor/temperature"));
+            String secApT = readFirstLineLocked(F_SEC_AP_T);
             if (!secApT.isEmpty()) sharedSb.append("@CPU_SEC_T:").append(secApT).append('\n');
-            // Reverse wireless charging (Qi TX / Battery Share / PowerShare) direct sysfs sensors (0 fork!)
-            String[] rtxEnPaths = {
-                    "/sys/class/power_supply/wireless/rtx",
-                    "/sys/class/power_supply/wlc/rtx",
-                    "/sys/class/qcom-battery/wls_tx_en",
-                    "/sys/class/power_supply/wireless/reverse_chg_mode",
-                    "/sys/class/power_supply/wireless/tx_enable",
-                    "/sys/class/power_supply/wireless/tx_mode",
-                    "/sys/class/power_supply/wireless/reverse_mode"
-            };
-            for (String rp : rtxEnPaths) {
-                String rv = readFirstLineLocked(new File(rp));
+            // Reverse wireless charging (Qi TX / Battery Share / PowerShare) direct sysfs sensors (0 fork, 0 alloc!)
+            for (File rf : F_RTX_EN) {
+                String rv = readFirstLineLocked(rf);
                 if (!rv.isEmpty() && !"0".equals(rv)) {
                     sharedSb.append("@WLC_RTX:").append(rv).append('\n');
-                    String tv = readFirstLineLocked(new File("/sys/class/power_supply/wireless/tx_vout"));
-                    if (tv.isEmpty()) tv = readFirstLineLocked(new File("/sys/class/power_supply/wireless/voltage_now"));
-                    String ti = readFirstLineLocked(new File("/sys/class/power_supply/wireless/tx_iout"));
-                    if (ti.isEmpty()) ti = readFirstLineLocked(new File("/sys/class/power_supply/wireless/current_now"));
-                    String tp = readFirstLineLocked(new File("/sys/class/power_supply/wireless/tx_power"));
+                    String tv = readFirstLineLocked(F_RTX_V1);
+                    if (tv.isEmpty()) tv = readFirstLineLocked(F_RTX_V2);
+                    String ti = readFirstLineLocked(F_RTX_I1);
+                    if (ti.isEmpty()) ti = readFirstLineLocked(F_RTX_I2);
+                    String tp = readFirstLineLocked(F_RTX_P);
                     if (!tv.isEmpty()) sharedSb.append("@WLC_RTX_V:").append(tv).append('\n');
                     if (!ti.isEmpty()) sharedSb.append("@WLC_RTX_I:").append(ti).append('\n');
                     if (!tp.isEmpty()) sharedSb.append("@WLC_RTX_P:").append(tp).append('\n');
                     break;
                 }
             }
-            String ged = readFirstLineLocked(new File("/sys/kernel/ged/hal/gpu_utilization"));
+            String ged = readFirstLineLocked(F_GPU_GED);
             if (!ged.isEmpty()) sharedSb.append("@GPU_GED:").append(ged).append('\n');
-            // Refresh official ThermalHAL cooling devices, hot sensors & BatteryShare QSTile asynchronously every 3s (0ms live latency!)
-            if (!thermalPollInFlight && now - lastThermalPollMs >= 3_000L) {
+            // Refresh ThermalHAL asynchronously every 10s (3.3x fewer process forks -> huge CPU/power win!)
+            if (!thermalPollInFlight && now - lastThermalPollMs >= 10_000L) {
                 thermalPollInFlight = true;
                 lastThermalPollMs = now;
+                final boolean withQs = (now - lastQsTilePollMs >= 20_000L);
+                if (withQs) lastQsTilePollMs = now;
                 Thread tt = new Thread(() -> {
                     try {
-                        cachedThermalBlock = queryThermalHal();
+                        String raw = execShell(withQs ? thermCmdWithQs() : thermCmd());
+                        if (withQs) {
+                            int idx = raw.indexOf("@WLC_RTX_TILE:");
+                            cachedQsTileLine = (idx >= 0) ? "@WLC_RTX_TILE:1\n" : "";
+                            cachedThermalBlock = (idx >= 0) ? raw.substring(0, idx) : raw;
+                        } else {
+                            cachedThermalBlock = raw;
+                        }
                     } finally {
                         thermalPollInFlight = false;
                     }
@@ -563,8 +582,15 @@ public final class AdbServer {
             }
             String tb = cachedThermalBlock;
             if (tb != null && !tb.isEmpty()) sharedSb.append(tb);
+            String qt = cachedQsTileLine;
+            if (qt != null && !qt.isEmpty()) sharedSb.append(qt);
             return sharedSb.toString();
         }
+    }
+
+    static String thermCmdWithQs() {
+        return thermCmd() + "; " +
+            "RTX=$(dumpsys activity service com.android.systemui/com.android.systemui.SystemUIService QSTileHost 2>/dev/null|grep -iE 'BatteryShare|PowerShare|Reverse.*Tile|WlcTx'|grep -E 'state=2|value=true'|head -n1);[ -n \"$RTX\" ]&&echo \"@WLC_RTX_TILE:1\"";
     }
 
     static String thermCmd() {
@@ -591,8 +617,7 @@ public final class AdbServer {
             "if(hc)c=c\"cpu=\"sprintf(\"%.1f\",tc)\",\";if(hg)c=c\"gpu=\"sprintf(\"%.1f\",tg)\",\";if(ht)c=c\"tpu=\"sprintf(\"%.1f\",tt)\",\";" +
             "if(hm)c=c\"pmic=\"sprintf(\"%.1f\",tm)\",\";if(hp)c=c\"pump=\"sprintf(\"%.1f\",tp)\",\";if(hq)c=c\"qi=\"sprintf(\"%.1f\",tq)\",\";" +
             "if(hs)c=c\"skin=\"sprintf(\"%.1f\",ts)\",\";if(hd)c=c\"disp=\"sprintf(\"%.1f\",td)\",\";if(c)print \"@THERM_CHIPS:\"c}'; " +
-            "DB=$(dumpsys display 2>/dev/null|grep -m1 -E 'Display Brightness=|mBrightnessState=|mScreenBrightness='|sed -E 's/.*(Display Brightness|mBrightnessState|mScreenBrightness)=([0-9.]+).*/\\2/');[ -n \"$DB\" ]&&echo \"@BL_DISP:$DB\"; " +
-            "RTX=$(dumpsys activity service com.android.systemui/com.android.systemui.SystemUIService QSTileHost 2>/dev/null|grep -iE 'BatteryShare|PowerShare|Reverse.*Tile|WlcTx'|grep -E 'state=2|value=true'|head -n1);[ -n \"$RTX\" ]&&echo \"@WLC_RTX_TILE:1\"";
+            "DB=$(dumpsys display 2>/dev/null|grep -m1 -E 'Display Brightness=|mBrightnessState=|mScreenBrightness='|sed -E 's/.*(Display Brightness|mBrightnessState|mScreenBrightness)=([0-9.]+).*/\\2/');[ -n \"$DB\" ]&&echo \"@BL_DISP:$DB\"";
     }
 
     private static String queryThermalHal() {

@@ -55,9 +55,19 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private int overlayAlpha = 90, langMode = I18n.LANG_AUTO;
     private int selectedCompIdx = -1;
     private volatile ConsumptionAnalyzer.Report lastConsoReport;
-    private long cachedPollMs = 1000L, lastWidgetMs, lastHistMs, lastAnimMs;
+    private long cachedPollMs = 1000L, lastWidgetMs, lastHistMs, lastAnimMs, lastPollRenderMs;
     private int phaseMilli = 0;
     private boolean animCharging = false;
+    private float maxRefreshRate = 60f, minRefreshRate = 60f, curReqFps = -1f;
+    private boolean scrollHighHz = false;
+    private final Runnable dropRefreshCb = new Runnable() {
+        @Override public void run() {
+            if (!flinging) {
+                scrollHighHz = false;
+                applyTargetFrameRate();
+            }
+        }
+    };
     private String appVersion = "1.0.0";
     private TelemetrySnapshot lastSnap;
 
@@ -78,6 +88,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         cachedPollMs = RebornePrefs.getPollIntervalMs(this);
         mainH = new Handler(Looper.getMainLooper());
         applyBarColors();
+        detectRefreshRates();
 
         surfaceView = new SurfaceView(this);
         surfaceView.getHolder().addCallback(this);
@@ -192,7 +203,10 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
             vsyncScheduled = false;
             if (!active || !surfaceReady) { flinging = false; vsyncDirty = false; return; }
             if (flinging) {
-                if (NativeCore.nativeUiTickFling() == 0) flinging = false;
+                if (NativeCore.nativeUiTickFling() == 0) {
+                    flinging = false;
+                    scheduleDropHz();
+                }
                 vsyncDirty = true;
             }
             if (vsyncDirty && !renderBusy) {
@@ -213,10 +227,82 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         return animCharging ? 100L : 200L;
     }
 
+    private void detectRefreshRates() {
+        try {
+            android.view.Display d = getWindowManager().getDefaultDisplay();
+            if (d == null) return;
+            float mx = 60f, mn = 1000f;
+            for (android.view.Display.Mode m : d.getSupportedModes()) {
+                float r = m.getRefreshRate();
+                if (r > mx) mx = r;
+                if (r < mn) mn = r;
+            }
+            maxRefreshRate = mx;
+            minRefreshRate = (mn < 1000f && mn > 10f) ? mn : 60f;
+        } catch (Throwable ignored) {}
+    }
+
+    // Dynamic display refresh rate: 120 Hz ONLY while touching/scrolling/flinging;
+    // drops to 20 Hz (LTPO) or 60 Hz (non-LTPO) when static to slash OLED scanout power!
+    private void applyTargetFrameRate() {
+        float target;
+        if (scrollHighHz || flinging) {
+            target = maxRefreshRate;
+        } else if (activeTab == 0 && !showSettings && hasFlow) {
+            target = animCharging ? 10f : 5f;
+        } else {
+            target = 2f;
+        }
+        if (Math.abs(target - curReqFps) < 0.5f) return;
+        curReqFps = target;
+        // 1) Window preferredRefreshRate: unlocks maxHz during scroll, caps at minHz (60Hz) when static
+        try {
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            float winRate = (scrollHighHz || flinging) ? maxRefreshRate : Math.min(60f, minRefreshRate);
+            if (Math.abs(lp.preferredRefreshRate - winRate) >= 0.5f) {
+                lp.preferredRefreshRate = winRate;
+                getWindow().setAttributes(lp);
+            }
+        } catch (Throwable ignored) {}
+        // 2) Surface.setFrameRate (API 30+/31+): tells LTPO HWC exact frame cadence (e.g. 20 Hz static!)
+        if (Build.VERSION.SDK_INT >= 30 && surfaceReady && surfaceView != null) {
+            try {
+                android.view.Surface s = surfaceView.getHolder().getSurface();
+                if (s != null && s.isValid()) {
+                    int compat = (scrollHighHz || flinging) ? 0 : 1; // DEFAULT vs FIXED_SOURCE
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        s.setFrameRate(target, compat, 1); // CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                    } else {
+                        s.setFrameRate(target, compat);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void boostScrollHz() {
+        if (mainH != null) mainH.removeCallbacks(dropRefreshCb);
+        if (!scrollHighHz) {
+            scrollHighHz = true;
+            applyTargetFrameRate();
+        }
+    }
+
+    private void scheduleDropHz() {
+        if (mainH == null) return;
+        mainH.removeCallbacks(dropRefreshCb);
+        mainH.postDelayed(dropRefreshCb, 450L);
+    }
+
     private final Runnable animTick = new Runnable() {
         @Override public void run() {
             if (!active || !surfaceReady || activeTab != 0 || showSettings || !hasFlow) return;
             long now = SystemClock.uptimeMillis();
+            // Skip if poll just rendered within 90ms (avoids redundant double-frames!)
+            if (now - lastPollRenderMs < 90L) {
+                renderH.postDelayed(this, animIntervalMs());
+                return;
+            }
             int dt = lastAnimMs == 0 ? 100 : (int) Math.min(250L, now - lastAnimMs);
             lastAnimMs = now;
             phaseMilli = (phaseMilli + (dt * 55) / 100) % 1000;
@@ -252,6 +338,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 pushPrefs();
                 NativeCore.nativeUiRender(phaseMilli);
                 syncAnimLoop();
+                mainH.post(new Runnable() { @Override public void run() { curReqFps = -1f; applyTargetFrameRate(); } });
             }
         });
     }
@@ -270,6 +357,11 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         int a = e.getActionMasked();
+        if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE) {
+            boostScrollHz();
+        } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+            scheduleDropHz();
+        }
         int act = (a == MotionEvent.ACTION_DOWN) ? 0 : (a == MotionEvent.ACTION_MOVE ? 1 : (a == MotionEvent.ACTION_UP ? 2 : 3));
         int res = NativeCore.nativeUiTouch(act, (int) e.getX(), (int) e.getY());
         if (res != 0) handleUiAction(res);
@@ -296,10 +388,10 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 requestRender();
                 break;
             case 5:
-                activeTab = 0; pushPrefs(); requestRender(); syncAnimLoop();
+                activeTab = 0; pushPrefs(); requestRender(); syncAnimLoop(); applyTargetFrameRate();
                 break;
             case 6:
-                activeTab = 1; pushPrefs(); refreshHistoryAsync(); refreshConsoAsync(false); syncAnimLoop();
+                activeTab = 1; pushPrefs(); refreshHistoryAsync(); refreshConsoAsync(false); syncAnimLoop(); applyTargetFrameRate();
                 break;
             case 7: case 8: case 9: case 10:
                 histRangeIdx = act - 7; refreshHistoryAsync();
@@ -319,6 +411,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 amoled = !amoled;
                 RebornePrefs.setAmoled(this, amoled);
                 applyBarColors();
+        detectRefreshRates();
                 pushPrefs();
                 requestRender();
                 if (OverlayService.isRunning()) startService(new Intent(this, OverlayService.class).setAction(OverlayService.ACTION_REFRESH_THEME));
@@ -420,6 +513,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 pushPrefs();
                 requestRender();
                 syncAnimLoop();
+                applyTargetFrameRate();
                 break;
         }
     }
@@ -446,6 +540,8 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     protected void onPause() {
         active = false;
         flinging = false;
+        scrollHighHz = false;
+        if (mainH != null) mainH.removeCallbacks(dropRefreshCb);
         vsyncScheduled = false;
         Choreographer.getInstance().removeFrameCallback(vsyncCb);
         pollGen++;
@@ -503,6 +599,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         // Respect user's exact poll rate (0.5s / 1.0s / 2.0s) on both tabs;
         // coalesce animTick on Tab 0 so frames never collide back-to-back.
         if (activeTab == 0) syncAnimLoop();
+        lastPollRenderMs = SystemClock.uptimeMillis();
         requestRender();
 
         if (active && gen == pollGen) {

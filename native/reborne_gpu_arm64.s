@@ -1251,7 +1251,9 @@ gpu_glow_ball_alpha:
     fmov    s7, s6
     scvtf   s16, w11                    // r
     scvtf   s17, w12                    // haloR
-    fmov    s18, wzr
+    fmul    s18, s17, s17               // haloR^2
+    fmov    s14, #1.0
+    fdiv    s18, s14, s18               // invHaloR2 (ZERO per-pixel GPU fdiv!)
     fmov    s19, wzr
     fmov    s20, #4.0                   // mode 4 = glow orb
     bl      write_quad_verts
@@ -1324,7 +1326,7 @@ gpu_line:
     scvtf   s6, w6
     scvtf   s7, w7
 
-    // p = (dx, dy, halfW, 0)
+    // p = (dx, dy, halfW, invLen2) -> ZERO per-pixel GPU fdiv!
     sub     w4, w11, w9
     sub     w5, w12, w10
     scvtf   s16, w4
@@ -1332,7 +1334,12 @@ gpu_line:
     scvtf   s18, w13
     fmov    s14, #0.5
     fmul    s18, s18, s14
-    fmov    s19, wzr
+    fmul    s19, s16, s16
+    fmadd   s19, s17, s17, s19          // len^2
+    fmov    s14, #1.0
+    fcmp    s19, s14
+    fcsel   s19, s14, s19, lt           // max(len^2, 1.0)
+    fdiv    s19, s14, s19               // invLen2
     fmov    s20, #6.0                   // mode 6 = SDF capsule line
     bl      write_quad_verts
 
@@ -1512,7 +1519,7 @@ gpu_area_col:
 .hidden gpu_text_glyph
 .type gpu_text_glyph, %function
 gpu_text_glyph:
-    // Cull off-screen glyphs immediately (cuts ~40% of vertex traffic during scroll!)
+    // Fast inline GL_ALPHA glyph quad emitter (ZERO g_gpu_fpsave, ZERO write_quad_verts, ZERO s16..s20!)
     ldr     w9, [x19, #20]              // clipTop
     add     w10, w1, w3
     cmp     w10, w9
@@ -1529,28 +1536,21 @@ gpu_text_glyph:
     cmp     w10, w12
     beq     .Lgtg_ret
 
-    stp     x29, x30, [sp, #-64]!
+    stp     x29, x30, [sp, #-48]!
     mov     x29, sp
     stp     w0, w1, [sp, #16]
     stp     w2, w3, [sp, #24]
     stp     w10, w11, [sp, #32]
     str     w5, [sp, #40]
-    str     d15, [sp, #48]
 
-    // Allocate quad (auto-flushes if clip changed or batch full)
     bl      gpu_alloc_quad
-    adrp    x17, g_gpu_fpsave
-    add     x17, x17, :lo12:g_gpu_fpsave
-    stp     d16, d17, [x17, #0]
-    stp     d18, d19, [x17, #16]
-    str     d20, [x17, #32]
 
     ldp     w9, w10, [sp, #16]          // dstX, dstY
     ldp     w11, w12, [sp, #24]         // gw, gh
     ldp     w13, w14, [sp, #32]         // tx, ty
     ldr     w1, [sp, #40]               // color
-    mov     w2, #0
-
+    ldr     w15, [x19, #40]             // xShift
+    add     w9, w9, w15
     add     w15, w9, w11
     add     w16, w10, w12
     scvtf   s0, w9
@@ -1558,7 +1558,7 @@ gpu_text_glyph:
     scvtf   s2, w15
     scvtf   s3, w16
 
-    // Exact power-of-two UV scaling (* 1/1024.0)
+    movz    w17, #0x3F80, lsl #16       // 1.0f (mode 1 = glyph)
     ldr     s14, .Lgf_inv1024
     scvtf   s4, w13
     scvtf   s5, w14
@@ -1571,15 +1571,39 @@ gpu_text_glyph:
     fmul    s6, s6, s14
     fmul    s7, s7, s14
 
-    fmov    s16, wzr
-    fmov    s17, wzr
-    fmov    s18, wzr
-    fmov    s19, wzr
-    fmov    s20, #1.0                   // mode 1 = textured GL_ALPHA glyph
-    bl      write_quad_verts
+    // Write 4 vertices inline (zero param regs, zero fp save/restore!)
+    stp     s0, s1, [x0, #0]
+    stp     s4, s5, [x0, #8]
+    stp     w1, wzr, [x0, #16]
+    stp     wzr, wzr, [x0, #24]
+    stp     wzr, wzr, [x0, #32]
+    str     w17, [x0, #40]
 
-    ldr     d15, [sp, #48]
-    ldp     x29, x30, [sp], #64
+    add     x9, x0, #44
+    stp     s2, s1, [x9, #0]
+    stp     s6, s5, [x9, #8]
+    stp     w1, wzr, [x9, #16]
+    stp     wzr, wzr, [x9, #24]
+    stp     wzr, wzr, [x9, #32]
+    str     w17, [x9, #40]
+
+    add     x9, x0, #88
+    stp     s0, s3, [x9, #0]
+    stp     s4, s7, [x9, #8]
+    stp     w1, wzr, [x9, #16]
+    stp     wzr, wzr, [x9, #24]
+    stp     wzr, wzr, [x9, #32]
+    str     w17, [x9, #40]
+
+    add     x9, x0, #132
+    stp     s2, s3, [x9, #0]
+    stp     s6, s7, [x9, #8]
+    stp     w1, wzr, [x9, #16]
+    stp     wzr, wzr, [x9, #24]
+    stp     wzr, wzr, [x9, #32]
+    str     w17, [x9, #40]
+
+    ldp     x29, x30, [sp], #48
 .Lgtg_ret:
     ret
 .size gpu_text_glyph, .-gpu_text_glyph
@@ -1619,7 +1643,7 @@ gpu_text_glyph:
     .asciz "attribute vec2 aPos;attribute vec2 aLocal;attribute vec4 aCol;attribute vec4 aCol2;attribute vec4 aParam;attribute float aMode;uniform vec2 uInvScreen;varying vec2 vLocal;varying vec4 vCol;varying vec4 vCol2;varying vec4 vParam;varying float vMode;void main(){gl_Position=vec4(aPos.x*uInvScreen.x-1.0,aPos.y*uInvScreen.y+1.0,0.0,1.0);vLocal=aLocal;vCol=aCol;vCol2=aCol2;vParam=aParam;vMode=aMode;}"
 
 .Lfrag_src:
-    .asciz "precision mediump float;uniform sampler2D uAtlas;varying vec2 vLocal;varying vec4 vCol;varying vec4 vCol2;varying vec4 vParam;varying float vMode;void main(){if(vMode<0.5){gl_FragColor=vCol;}else if(vMode<1.5){float a=texture2D(uAtlas,vLocal).a*vCol.a;gl_FragColor=vec4(vCol.rgb,a);}else if(vMode<2.5){vec2 q=abs(vLocal)-(vParam.xy-vParam.z);float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-vParam.z;float o=clamp(0.5-d,0.0,1.0);float i=(vCol2.a>0.001)?clamp(-1.5-d,0.0,1.0):o;float sa=max(0.0,o-i)*vCol2.a;float fa=i*vCol.a;float oa=sa+fa*(1.0-sa);vec3 c=(oa>0.0001)?(vCol2.rgb*sa+vCol.rgb*fa*(1.0-sa))/oa:vec3(0.0);gl_FragColor=vec4(c,oa);}else if(vMode<3.5){float a=clamp(vParam.x+0.5-length(vLocal),0.0,1.0)*vCol.a;gl_FragColor=vec4(vCol.rgb,a);}else if(vMode<4.5){float d=length(vLocal);float u=clamp(1.0-(d*d)/(vParam.y*vParam.y),0.0,1.0);float h=u*u*u*u*0.45*vCol.a;float c=clamp(vParam.x+0.5-d,0.0,1.0)*vCol.a;float sr=max(2.0,vParam.x*0.5);float s=clamp(sr+0.5-d,0.0,1.0)*0.8*vCol.a;float oa=max(max(h,c),s);gl_FragColor=vec4(mix(vCol.rgb,vec3(1.0),s),oa);}else if(vMode<5.5){float d=length(vLocal);float ra=clamp(vParam.y+0.5-abs(d-vParam.x),0.0,1.0);float aa=1.0;if(vParam.w<359.5){float ag=degrees(atan(vLocal.y,vLocal.x));if(ag<0.0)ag+=360.0;float rl=mod(ag-vParam.z+360.0,360.0);aa=(rl>vParam.w+1.0)?0.0:(1.0-clamp(rl-vParam.w,0.0,1.0));}gl_FragColor=vec4(vCol.rgb,ra*aa*vCol.a);}else{vec2 ba=vParam.xy;float t=clamp(dot(vLocal,ba)/max(dot(ba,ba),1.0),0.0,1.0);float d=length(vLocal-ba*t);float a=clamp(vParam.z+0.5-d,0.0,1.0)*vCol.a;gl_FragColor=vec4(vCol.rgb,a);}}"
+    .asciz "precision mediump float;uniform sampler2D uAtlas;varying vec2 vLocal;varying vec4 vCol;varying vec4 vCol2;varying vec4 vParam;varying float vMode;void main(){if(vMode<0.5){gl_FragColor=vCol;}else if(vMode<1.5){float a=texture2D(uAtlas,vLocal).a*vCol.a;gl_FragColor=vec4(vCol.rgb,a);}else if(vMode<2.5){vec2 q=abs(vLocal)-(vParam.xy-vParam.z);float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-vParam.z;float o=clamp(0.5-d,0.0,1.0);float i=(vCol2.a>0.001)?clamp(-1.5-d,0.0,1.0):o;float sa=max(0.0,o-i)*vCol2.a;float fa=i*vCol.a;float oa=sa+fa*(1.0-sa);vec3 c=(oa>0.0001)?(vCol2.rgb*sa+vCol.rgb*fa*(1.0-sa))/oa:vec3(0.0);gl_FragColor=vec4(c,oa);}else if(vMode<3.5){float a=clamp(vParam.x+0.5-length(vLocal),0.0,1.0)*vCol.a;gl_FragColor=vec4(vCol.rgb,a);}else if(vMode<4.5){float d=length(vLocal);float u=clamp(1.0-dot(vLocal,vLocal)*vParam.z,0.0,1.0);float h=u*u*u*u*0.45*vCol.a;float c=clamp(vParam.x+0.5-d,0.0,1.0)*vCol.a;float sr=max(2.0,vParam.x*0.5);float s=clamp(sr+0.5-d,0.0,1.0)*0.8*vCol.a;float oa=max(max(h,c),s);gl_FragColor=vec4(mix(vCol.rgb,vec3(1.0),s),oa);}else if(vMode<5.5){float d=length(vLocal);float ra=clamp(vParam.y+0.5-abs(d-vParam.x),0.0,1.0);float aa=1.0;if(vParam.w<359.5){float ag=degrees(atan(vLocal.y,vLocal.x));if(ag<0.0)ag+=360.0;float rl=mod(ag-vParam.z+360.0,360.0);aa=(rl>vParam.w+1.0)?0.0:(1.0-clamp(rl-vParam.w,0.0,1.0));}gl_FragColor=vec4(vCol.rgb,ra*aa*vCol.a);}else{vec2 ba=vParam.xy;float t=clamp(dot(vLocal,ba)*vParam.w,0.0,1.0);float d=length(vLocal-ba*t);float a=clamp(vParam.z+0.5-d,0.0,1.0)*vCol.a;gl_FragColor=vec4(vCol.rgb,a);}}"
 
 // ============================================================================
 // Mutable GPU State (.bss — 0 bytes on disk!)
