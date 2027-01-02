@@ -55,7 +55,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private int overlayAlpha = 90, langMode = I18n.LANG_AUTO;
     private int selectedCompIdx = -1;
     private volatile ConsumptionAnalyzer.Report lastConsoReport;
-    private long cachedPollMs = 1000L, lastWidgetMs, lastHistMs, lastAnimMs, lastTab1PollMs;
+    private long cachedPollMs = 1000L, lastWidgetMs, lastHistMs, lastAnimMs;
     private int phaseMilli = 0;
     private boolean animCharging = false;
     private String appVersion = "1.0.0";
@@ -207,10 +207,10 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         }
     };
 
-    // Adaptive eco energy-particle ticker: 100ms (10 FPS) charging, 160ms (~6 FPS) idle discharge.
+    // Adaptive eco energy-particle ticker: 100ms (10 FPS) charging, 200ms (5 FPS) idle battery.
     // Coalesces cleanly with telemetry poll so frames never collide back-to-back!
     private long animIntervalMs() {
-        return animCharging ? 100L : 160L;
+        return animCharging ? 100L : 200L;
     }
 
     private final Runnable animTick = new Runnable() {
@@ -335,6 +335,11 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 cachedPollMs = (act == 19) ? 500L : (act == 20 ? 1000L : 2000L);
                 RebornePrefs.setPollIntervalMs(this, cachedPollMs);
                 pushPrefs(); requestRender();
+                if (active && pollH != null) {
+                    pollH.removeCallbacksAndMessages(null);
+                    final int g = ++pollGen;
+                    pollH.post(new Runnable() { @Override public void run() { runPollTick(g); } });
+                }
                 break;
             case 22:
                 ClipboardManager cb = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
@@ -495,16 +500,10 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         boolean flow = s.pInMw > 40 || Math.abs(s.pBatMw) > 20 || s.pSysMw > 20;
         animCharging = s.plugged && s.pInMw > 80;
         if (flow != hasFlow) { hasFlow = flow; }
-        // Avoid double-redraw collisions with animTick & cap Tab 1 poll redraws to ~1 Hz
-        if (activeTab == 1) {
-            if (now - lastTab1PollMs >= 950L) {
-                lastTab1PollMs = now;
-                requestRender();
-            }
-        } else {
-            syncAnimLoop();
-            requestRender();
-        }
+        // Respect user's exact poll rate (0.5s / 1.0s / 2.0s) on both tabs;
+        // coalesce animTick on Tab 0 so frames never collide back-to-back.
+        if (activeTab == 0) syncAnimLoop();
+        requestRender();
 
         if (active && gen == pollGen) {
             pollH.postDelayed(new Runnable() { @Override public void run() { runPollTick(gen); } }, cachedPollMs);
