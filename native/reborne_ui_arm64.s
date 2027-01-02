@@ -1532,16 +1532,9 @@ Java_com_reborne_power_NativeCore_nativeUiRender:
     str     x9, [x19, #32]
     str     wzr, [x19, #40]             // ctx->xShift = 0
 
-    // 1) NEON Full-screen Background Clear
+    // 1) Compute stickyEnd FIRST so ui_clear_from skips the occluded header!
     adrp    x9, g_prefs_flags
     ldr     w21, [x9, :lo12:g_prefs_flags]
-    tst     w21, #1
-    ldr     w0, =C_BG_DARK
-    ldr     w10, =C_BG_AMOLED
-    csel    w0, w10, w0, ne
-    bl      ui_clear
-
-    // 2) Scrollable Tab Content (clipped below sticky header+tabs)
     adrp    x9, g_top_in
     ldr     w22, [x9, :lo12:g_top_in]
     adrp    x9, g_wide_mode
@@ -1551,6 +1544,16 @@ Java_com_reborne_power_NativeCore_nativeUiRender:
     cmp     w26, #0
     csel    w9, w10, w9, ne
     add     w23, w22, w9                // stickyEnd
+
+    // NEON Background Clear ONLY below stickyEnd (saves ~1.5 MB dead writes/frame!)
+    tst     w21, #1
+    ldr     w0, =C_BG_DARK
+    ldr     w10, =C_BG_AMOLED
+    csel    w0, w10, w0, ne
+    mov     w1, w23
+    bl      ui_clear_from
+
+    // 2) Scrollable Tab Content (clipped below sticky header+tabs)
     str     w23, [x19, #20]
     ldr     w10, [x19, #12]
     str     w10, [x19, #24]

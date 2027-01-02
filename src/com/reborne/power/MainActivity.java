@@ -55,8 +55,9 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private int overlayAlpha = 90, langMode = I18n.LANG_AUTO;
     private int selectedCompIdx = -1;
     private volatile ConsumptionAnalyzer.Report lastConsoReport;
-    private long cachedPollMs = 1000L, lastWidgetMs, lastHistMs, lastAnimMs;
+    private long cachedPollMs = 1000L, lastWidgetMs, lastHistMs, lastAnimMs, lastTab1PollMs;
     private int phaseMilli = 0;
+    private boolean animCharging = false;
     private String appVersion = "1.0.0";
     private TelemetrySnapshot lastSnap;
 
@@ -206,7 +207,12 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         }
     };
 
-    // Eco 10 FPS energy-particle ticker (ONLY when Tab 0 visible & power flow active — 0 FPS when idle!)
+    // Adaptive eco energy-particle ticker: 100ms (10 FPS) charging, 160ms (~6 FPS) idle discharge.
+    // Coalesces cleanly with telemetry poll so frames never collide back-to-back!
+    private long animIntervalMs() {
+        return animCharging ? 100L : 160L;
+    }
+
     private final Runnable animTick = new Runnable() {
         @Override public void run() {
             if (!active || !surfaceReady || activeTab != 0 || showSettings || !hasFlow) return;
@@ -218,7 +224,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 renderBusy = true;
                 try { NativeCore.nativeUiRender(phaseMilli); } finally { renderBusy = false; }
             }
-            renderH.postDelayed(this, 100L);
+            renderH.postDelayed(this, animIntervalMs());
         }
     };
 
@@ -227,7 +233,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         renderH.removeCallbacks(animTick);
         if (active && surfaceReady && activeTab == 0 && !showSettings && hasFlow) {
             lastAnimMs = SystemClock.uptimeMillis();
-            renderH.postDelayed(animTick, 100L);
+            renderH.postDelayed(animTick, animIntervalMs());
         }
     }
 
@@ -487,8 +493,18 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         }
 
         boolean flow = s.pInMw > 40 || Math.abs(s.pBatMw) > 20 || s.pSysMw > 20;
-        if (flow != hasFlow) { hasFlow = flow; syncAnimLoop(); }
-        requestRender();
+        animCharging = s.plugged && s.pInMw > 80;
+        if (flow != hasFlow) { hasFlow = flow; }
+        // Avoid double-redraw collisions with animTick & cap Tab 1 poll redraws to ~1 Hz
+        if (activeTab == 1) {
+            if (now - lastTab1PollMs >= 950L) {
+                lastTab1PollMs = now;
+                requestRender();
+            }
+        } else {
+            syncAnimLoop();
+            requestRender();
+        }
 
         if (active && gen == pollGen) {
             pollH.postDelayed(new Runnable() { @Override public void run() { runPollTick(gen); } }, cachedPollMs);

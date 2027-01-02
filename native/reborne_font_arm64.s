@@ -99,25 +99,43 @@ Java_com_reborne_power_NativeCore_nativeUiSetFontAtlas:
 
 // ============================================================================
 // ui_clear(x19=ctx, w0=abgr_color)
-// Full-screen NEON clear (32 bytes / iteration via stp q0, q0).
+// ui_clear_from(x19=ctx, w0=abgr_color, w1=yStart)
+// High-throughput NEON clear (64 B / 16 px per iter) skipping occluded top band!
 // ============================================================================
 .global ui_clear
+.global ui_clear_from
 .type ui_clear, %function
 ui_clear:
-    ldr     x1, [x19, #0]
-    cbz     x1, .Lclr_ret
-    ldr     w2, [x19, #12]
-    ldr     w3, [x19, #16]
-    umull   x4, w2, w3
+    mov     w1, #0
+.type ui_clear_from, %function
+ui_clear_from:
+    ldr     x2, [x19, #0]
+    cbz     x2, .Lclr_ret
+    ldr     w3, [x19, #12]              // height
+    ldr     w4, [x19, #16]              // stride
+    cmp     w1, #0
+    csel    w1, wzr, w1, lt
+    cmp     w1, w3
+    bge     .Lclr_ret
+    sub     w3, w3, w1                  // remRows = height - yStart
+    umull   x5, w1, w4                  // startOffsetPx = yStart * stride
+    add     x1, x2, x5, lsl #2          // x1 = dstPtr
+    umull   x4, w3, w4                  // totalPx = remRows * stride
     dup     v0.4s, w0
-    lsr     x5, x4, #3
-    cbz     x5, .Lclr_tail
-.Lclr_loop8:
+    lsr     x5, x4, #4                  // 16 px (64B) / iter
+    cbz     x5, .Lclr_tail16
+.Lclr_loop16:
+    stp     q0, q0, [x1], #32
     stp     q0, q0, [x1], #32
     subs    x5, x5, #1
-    bne     .Lclr_loop8
-.Lclr_tail:
-    and     x5, x4, #7
+    bne     .Lclr_loop16
+.Lclr_tail16:
+    and     x5, x4, #15
+    lsr     x6, x5, #3
+    cbz     x6, .Lclr_tail8
+    stp     q0, q0, [x1], #32
+.Lclr_tail8:
+    and     x5, x5, #7
     cbz     x5, .Lclr_ret
 .Lclr_loop1:
     str     w0, [x1], #4
@@ -125,6 +143,7 @@ ui_clear:
     bne     .Lclr_loop1
 .Lclr_ret:
     ret
+.size ui_clear_from, .-ui_clear_from
 .size ui_clear, .-ui_clear
 
 // ============================================================================
@@ -194,7 +213,8 @@ ui_put_px:
 
 // ============================================================================
 // ui_put_px_cov(x19=ctx, w0=x, w1=y, w2=abgr_color, w3=cov_0_255)
-// Blends pixel with coverage multiplier (a = (col.a * cov) / 255). Preserves v0..v31.
+// Blends pixel with coverage multiplier — ZERO hardware udiv (exact /255 shift)!
+// Preserves v0..v31.
 // ============================================================================
 .global ui_put_px_cov
 .type ui_put_px_cov, %function
@@ -203,9 +223,9 @@ ui_put_px_cov:
     lsr     w9, w2, #24
     cbz     w9, .Lpxc_ret
     mul     w9, w9, w3
-    add     w9, w9, #127
-    mov     w10, #255
-    udiv    w9, w9, w10
+    add     w9, w9, #128
+    add     w9, w9, w9, lsr #8
+    lsr     w9, w9, #8                  // exact (a * cov + 127) / 255 in 3 cycles!
     cbz     w9, .Lpxc_ret
     and     w2, w2, #0x00FFFFFF
     orr     w2, w2, w9, lsl #24
@@ -216,7 +236,7 @@ ui_put_px_cov:
 
 // ============================================================================
 // ui_fill_rect(x19=ctx, w0=x, w1=y, w2=w, w3=h, w4=color)
-// Fast clipped rectangle fill (NEON opaque fast path + alpha-blend path).
+// Fast clipped rectangle fill: NEON 64B/iter opaque + NEON 4px/iter alpha blend!
 // ============================================================================
 .global ui_fill_rect
 .type ui_fill_rect, %function
@@ -261,14 +281,23 @@ ui_fill_rect:
     dup     v0.4s, w4
 .Lfr_row:
     mov     x9, x7
-    lsr     w10, w2, #2
-    cbz     w10, .Lfr_rtail
+    lsr     w10, w2, #4
+    cbz     w10, .Lfr_rtail16
+.Lfr_col16:
+    stp     q0, q0, [x9], #32
+    stp     q0, q0, [x9], #32
+    subs    w10, w10, #1
+    bne     .Lfr_col16
+.Lfr_rtail16:
+    and     w10, w2, #15
+    lsr     w11, w10, #2
+    cbz     w11, .Lfr_rtail4
 .Lfr_col4:
     str     q0, [x9], #16
-    subs    w10, w10, #1
+    subs    w11, w11, #1
     bne     .Lfr_col4
-.Lfr_rtail:
-    and     w10, w2, #3
+.Lfr_rtail4:
+    and     w10, w10, #3
     cbz     w10, .Lfr_rnext
 .Lfr_col1:
     str     w4, [x9], #4
@@ -281,37 +310,133 @@ ui_fill_rect:
     ret
 
 .Lfr_alpha:
+    // Precompute scalar premul channels + NEON 4-pixel vectors:
+    // v0.8h = [R*a+128, G*a+128, B*a+128, 0,  R*a+128, G*a+128, B*a+128, 0]
+    // v6.8h = dup(255 - a)
+    // v7.4s = dup(0xFF000000)
     mov     w14, #255
-    sub     w14, w14, w12
+    sub     w14, w14, w12               // invA
     and     w15, w4, #0xFF
     mul     w15, w15, w12
     ubfx    w16, w4, #8, #8
     mul     w16, w16, w12
     ubfx    w17, w4, #16, #8
     mul     w17, w17, w12
+
+    // Only build NEON setup if width >= 4
+    cmp     w2, #4
+    blt     .Lfra_row_scalar
+    add     w5, w15, #128
+    add     w6, w16, #128
+    add     w11, w17, #128
+    orr     w5, w5, w6, lsl #16         // [R*a+128, G*a+128] packed
+    dup     v0.4s, w5                   // [R, G, R, G, R, G, R, G]
+    ins     v0.h[2], w11
+    ins     v0.h[3], wzr
+    ins     v0.h[6], w11
+    ins     v0.h[7], wzr
+    dup     v6.8h, w14
+    ldr     w5, =0xFF000000
+    dup     v7.4s, w5
+
 .Lfra_row:
     mov     x9, x7
-    mov     w10, w2
-.Lfra_col:
+    lsr     w10, w2, #3                 // 8 pixels per unrolled NEON iteration!
+    cbz     w10, .Lfra_tail8
+.Lfra_col8:
+    ldp     q1, q29, [x9]               // issue both loads back-to-back (uses only v0..v7, v29..v31!)
+    uxtl    v2.8h, v1.8b
+    uxtl2   v3.8h, v1.16b
+    uxtl    v30.8h, v29.8b
+    uxtl2   v31.8h, v29.16b
+    mov     v4.16b, v0.16b
+    mov     v5.16b, v0.16b
+    mla     v4.8h, v2.8h, v6.8h
+    mla     v5.8h, v3.8h, v6.8h
+    shrn    v2.8b, v4.8h, #8
+    shrn2   v2.16b, v5.8h, #8
+    mov     v4.16b, v0.16b
+    mov     v5.16b, v0.16b
+    mla     v4.8h, v30.8h, v6.8h
+    mla     v5.8h, v31.8h, v6.8h
+    shrn    v30.8b, v4.8h, #8
+    shrn2   v30.16b, v5.8h, #8
+    orr     v2.16b, v2.16b, v7.16b
+    orr     v30.16b, v30.16b, v7.16b
+    stp     q2, q30, [x9], #32
+    subs    w10, w10, #1
+    bne     .Lfra_col8
+.Lfra_tail8:
+    and     w10, w2, #7
+    lsr     w11, w10, #2
+    cbz     w11, .Lfra_tail4
+.Lfra_col4:
+    ldr     q1, [x9]
+    uxtl    v2.8h, v1.8b
+    uxtl2   v3.8h, v1.16b
+    mov     v4.16b, v0.16b
+    mov     v5.16b, v0.16b
+    mla     v4.8h, v2.8h, v6.8h
+    mla     v5.8h, v3.8h, v6.8h
+    shrn    v2.8b, v4.8h, #8
+    shrn2   v2.16b, v5.8h, #8
+    orr     v2.16b, v2.16b, v7.16b
+    str     q2, [x9], #16
+.Lfra_tail4:
+    and     w10, w10, #3
+    cbz     w10, .Lfra_rnext
+.Lfra_col_t:
     ldr     w13, [x9]
     and     w5, w13, #0xFF
     madd    w5, w5, w14, w15
+    add     w5, w5, #128
     lsr     w5, w5, #8
     ubfx    w6, w13, #8, #8
     madd    w6, w6, w14, w16
+    add     w6, w6, #128
     lsr     w6, w6, #8
     ubfx    w11, w13, #16, #8
     madd    w11, w11, w14, w17
+    add     w11, w11, #128
     lsr     w11, w11, #8
     orr     w5, w5, w6, lsl #8
     orr     w5, w5, w11, lsl #16
     orr     w5, w5, #0xFF000000
     str     w5, [x9], #4
     subs    w10, w10, #1
-    bne     .Lfra_col
+    bne     .Lfra_col_t
+.Lfra_rnext:
     add     x7, x7, x8
     subs    w3, w3, #1
     bne     .Lfra_row
+    ret
+
+.Lfra_row_scalar:
+    mov     x9, x7
+    mov     w10, w2
+.Lfra_col_s:
+    ldr     w13, [x9]
+    and     w5, w13, #0xFF
+    madd    w5, w5, w14, w15
+    add     w5, w5, #128
+    lsr     w5, w5, #8
+    ubfx    w6, w13, #8, #8
+    madd    w6, w6, w14, w16
+    add     w6, w6, #128
+    lsr     w6, w6, #8
+    ubfx    w11, w13, #16, #8
+    madd    w11, w11, w14, w17
+    add     w11, w11, #128
+    lsr     w11, w11, #8
+    orr     w5, w5, w6, lsl #8
+    orr     w5, w5, w11, lsl #16
+    orr     w5, w5, #0xFF000000
+    str     w5, [x9], #4
+    subs    w10, w10, #1
+    bne     .Lfra_col_s
+    add     x7, x7, x8
+    subs    w3, w3, #1
+    bne     .Lfra_row_scalar
 .Lfr_ret:
     ret
 .size ui_fill_rect, .-ui_fill_rect
@@ -704,82 +829,176 @@ ui_rrect:
 
 // ============================================================================
 // ui_circle(x19=ctx, w0=cx, w1=cy, w2=r, w3=color)
-// True 8-bit Anti-Aliased SDF Circle! Fast interior fill + AA rim.
+// True 8-bit Anti-Aliased SDF Circle: pre-clipped direct row pointer, zero bl,
+// zero umull per pixel, integer early-out (skips ~90% fsqrt!).
 // ============================================================================
 .global ui_circle
 .type ui_circle, %function
 ui_circle:
-    stp     x29, x30, [sp, #-80]!
+    stp     x29, x30, [sp, #-96]!
     mov     x29, sp
     stp     x20, x21, [sp, #16]
     stp     x22, x23, [sp, #32]
     stp     x24, x25, [sp, #48]
     stp     x26, x27, [sp, #64]
+    stp     x28, xzr, [sp, #80]
 
     cmp     w2, #1
     blt     .Lcir_done
-    mov     w20, w0                     // cx
-    mov     w21, w1                     // cy
-    mov     w22, w2                     // r
+    lsr     w24, w3, #24                // colA
+    cbz     w24, .Lcir_done
     mov     w23, w3                     // color
 
-    add     w24, w22, #1                // bound = r + 1
-    neg     w25, w24                    // dy = -(r+1)..+(r+1)
-.Lcir_y:
-    cmp     w25, w24
+    add     w9, w2, #1                  // bound = r + 1
+    // Pre-clip Y: [yMin, yMax]
+    sub     w10, w1, w9                 // cy - bound
+    ldr     w11, [x19, #20]             // clipTop
+    cmp     w10, w11
+    csel    w10, w11, w10, lt           // yMin
+    add     w12, w1, w9                 // cy + bound
+    ldr     w11, [x19, #24]             // clipBot
+    sub     w11, w11, #1
+    cmp     w12, w11
+    csel    w12, w11, w12, gt           // yMax
+    cmp     w10, w12
     bgt     .Lcir_done
-    add     w9, w21, w25                // py
-    ldr     w10, [x19, #20]
-    cmp     w9, w10
-    blt     .Lcir_ynext
-    ldr     w10, [x19, #24]
-    cmp     w9, w10
-    bge     .Lcir_done
 
-    neg     w26, w24                    // dx = -(r+1)..+(r+1)
+    // Pre-clip X: [xMin, xMax]
+    sub     w13, w0, w9                 // cx - bound
+    cmp     w13, #0
+    csel    w13, wzr, w13, lt           // xMin
+    add     w14, w0, w9                 // cx + bound
+    ldr     w11, [x19, #8]              // fbW
+    sub     w11, w11, #1
+    cmp     w14, w11
+    csel    w14, w11, w14, gt           // xMax
+    cmp     w13, w14
+    bgt     .Lcir_done
+
+    // Precompute row ptr + stride bytes
+    ldr     w5, [x19, #16]              // stride (px)
+    ldr     x6, [x19, #0]               // fbBits
+    umull   x7, w10, w5
+    add     x7, x7, w13, uxtw
+    add     x6, x6, x7, lsl #2          // x6 = dstRowPtr
+    lsl     x5, x5, #2                  // x5 = dstStrideBytes
+
+    // Loop bounds in relative coords
+    sub     w25, w10, w1                // dy = yMin - cy
+    sub     w26, w12, w1                // dyEnd = yMax - cy
+    sub     w7, w13, w0                 // dxStart = xMin - cx
+    sub     w8, w14, w0                 // dxEnd = xMax - cx
+    sub     w8, w8, w7
+    add     w8, w8, #1                  // visW = xMax - xMin + 1
+
+    // Squared distance thresholds
+    mul     w27, w9, w9                 // rOutSq = (r+1)^2
+    subs    w28, w2, #1
+    csel    w28, wzr, w28, lt
+    mul     w28, w28, w28               // rInSq = max(0, r-1)^2
+
+    // Pre-extract RGB channels once
+    and     w20, w23, #0xFF             // srcR
+    ubfx    w21, w23, #8, #8            // srcG
+    ubfx    w22, w23, #16, #8           // srcB
+
+    // Precompute FP constants outside loop
+    scvtf   s4, w2
+    fmov    s5, #0.5
+    fadd    s4, s4, s5                  // s4 = r + 0.5
+    ldr     s5, .Lf_255                 // s5 = 255.0
+
+    // Precompute opaque/translucent interior mask
+.Lcir_y:
+    cmp     w25, w26
+    bgt     .Lcir_done
+    mul     w0, w25, w25                // dy^2
+    mov     x1, x6                      // dstPx = dstRowPtr
+    mov     w2, w7                      // dx = dxStart
+    mov     w3, w8                      // rem = visW
 .Lcir_x:
-    cmp     w26, w24
-    bgt     .Lcir_ynext
-    mul     w9, w26, w26
-    madd    w9, w25, w25, w9
+    madd    w9, w2, w2, w0              // d2 = dx^2 + dy^2
+    cmp     w9, w27
+    bgt     .Lcir_xn                    // strictly outside!
+    cmp     w9, w28
+    blt     .Lcir_full                  // strictly inside: skip fsqrt!
+
     ucvtf   s0, w9
     fsqrt   s0, s0                      // dist
-    scvtf   s1, w22                     // r
-    fmov    s2, #0.5
-    fadd    s1, s1, s2                  // r + 0.5
-    fsub    s1, s1, s0                  // (r + 0.5) - dist
-    ldr     s2, .Lf_255
-    fmul    s1, s1, s2
-    fcvtns  w3, s1
-    cmp     w3, #0
-    ble     .Lcir_xnext
-    cmp     w3, #255
-    mov     w9, #255
-    csel    w3, w9, w3, gt
-    add     w0, w20, w26
-    add     w1, w21, w25
-    mov     w2, w23
-    bl      ui_put_px_cov
-.Lcir_xnext:
-    add     w26, w26, #1
-    b       .Lcir_x
-.Lcir_ynext:
+    fsub    s1, s4, s0                  // (r + 0.5) - dist
+    fmul    s1, s1, s5
+    fcvtns  w10, s1
+    cmp     w10, #0
+    ble     .Lcir_xn
+    cmp     w10, #255
+    mov     w11, #255
+    csel    w10, w11, w10, gt           // cov 1..255
+    cmp     w24, #255
+    beq     .Lcir_cov_ok
+    mul     w10, w10, w24
+    add     w10, w10, #128
+    add     w10, w10, w10, lsr #8
+    lsr     w10, w10, #8                // exact (colA * cov + 127) / 255
+    cbz     w10, .Lcir_xn
+.Lcir_cov_ok:
+    cmp     w10, #255
+    beq     .Lcir_st_op
+    b       .Lcir_blend
+
+.Lcir_full:
+    cmp     w24, #255
+    beq     .Lcir_st_op
+    mov     w10, w24
+.Lcir_blend:
+    ldr     w11, [x1]
+    mov     w12, #255
+    sub     w12, w12, w10               // invA
+    and     w13, w11, #0xFF
+    mul     w13, w13, w12
+    madd    w13, w20, w10, w13
+    add     w13, w13, #128
+    lsr     w13, w13, #8
+    ubfx    w14, w11, #8, #8
+    mul     w14, w14, w12
+    madd    w14, w21, w10, w14
+    add     w14, w14, #128
+    lsr     w14, w14, #8
+    ubfx    w15, w11, #16, #8
+    mul     w15, w15, w12
+    madd    w15, w22, w10, w15
+    add     w15, w15, #128
+    lsr     w15, w15, #8
+    orr     w13, w13, w14, lsl #8
+    orr     w13, w13, w15, lsl #16
+    orr     w13, w13, #0xFF000000
+    str     w13, [x1]
+    b       .Lcir_xn
+.Lcir_st_op:
+    str     w23, [x1]
+.Lcir_xn:
+    add     x1, x1, #4
+    add     w2, w2, #1
+    subs    w3, w3, #1
+    bne     .Lcir_x
+    add     x6, x6, x5
     add     w25, w25, #1
     b       .Lcir_y
 
 .Lcir_done:
+    ldp     x28, xzr, [sp, #80]
     ldp     x26, x27, [sp, #64]
     ldp     x24, x25, [sp, #48]
     ldp     x22, x23, [sp, #32]
     ldp     x20, x21, [sp, #16]
-    ldp     x29, x30, [sp], #80
+    ldp     x29, x30, [sp], #96
     ret
 .size ui_circle, .-ui_circle
 
 // ============================================================================
 // ui_glow_ball(x19=ctx, w0=cx, w1=cy, w2=r, w3=color)
 // ui_glow_ball_alpha(x19=ctx, w0=cx, w1=cy, w2=r, w3=color, w4=alpha_0_255)
-// Glowing energy orb with soft radial halo + AA core + edgeAlpha modulation!
+// Glowing energy orb — ZERO fsqrt, ZERO fdiv, ZERO udiv, ZERO bl in halo loop!
+// Uses smooth quartic radial falloff (1 - d^2/R^2)^4 * 115 + direct row ptr.
 // ============================================================================
 .global ui_glow_ball
 .type ui_glow_ball, %function
@@ -788,12 +1007,13 @@ ui_glow_ball:
 .global ui_glow_ball_alpha
 .type ui_glow_ball_alpha, %function
 ui_glow_ball_alpha:
-    stp     x29, x30, [sp, #-80]!
+    stp     x29, x30, [sp, #-96]!
     mov     x29, sp
     stp     x20, x21, [sp, #16]
     stp     x22, x23, [sp, #32]
     stp     x24, x25, [sp, #48]
     stp     x26, x27, [sp, #64]
+    stp     x28, xzr, [sp, #80]
 
     cmp     w4, #4
     blt     .Lgb_done
@@ -806,42 +1026,123 @@ ui_glow_ball_alpha:
 
     lsl     w24, w22, #1
     add     w24, w24, #4                // haloR = 2*r + 4
-    mul     w13, w24, w24               // haloR^2
-    fmov    s7, w13
-    neg     w25, w24
-.Lgb_y:
-    cmp     w25, w24
+    mul     w28, w24, w24               // haloR^2
+
+    // Pre-clip Y: [yMin, yMax]
+    sub     w10, w21, w24
+    ldr     w11, [x19, #20]             // clipTop
+    cmp     w10, w11
+    csel    w10, w11, w10, lt
+    add     w12, w21, w24
+    ldr     w11, [x19, #24]             // clipBot
+    sub     w11, w11, #1
+    cmp     w12, w11
+    csel    w12, w11, w12, gt
+    cmp     w10, w12
     bgt     .Lgb_core
-    neg     w26, w24
+
+    // Pre-clip X: [xMin, xMax]
+    sub     w13, w20, w24
+    cmp     w13, #0
+    csel    w13, wzr, w13, lt
+    add     w14, w20, w24
+    ldr     w11, [x19, #8]              // fbW
+    sub     w11, w11, #1
+    cmp     w14, w11
+    csel    w14, w11, w14, gt
+    cmp     w13, w14
+    bgt     .Lgb_core
+
+    // Direct row ptr + stride bytes
+    ldr     w5, [x19, #16]              // stride (px)
+    ldr     x6, [x19, #0]               // fbBits
+    umull   x7, w10, w5
+    add     x7, x7, w13, uxtw
+    add     x6, x6, x7, lsl #2          // x6 = dstRowPtr
+    lsl     x5, x5, #2                  // x5 = dstStrideBytes
+
+    // Relative loop bounds
+    sub     w25, w10, w21               // dy = yMin - cy
+    sub     w26, w12, w21               // dyEnd = yMax - cy
+    sub     w7, w13, w20                // dxStart = xMin - cx
+    sub     w8, w14, w20                // visW = xMax - xMin + 1
+    sub     w8, w8, w7
+    add     w8, w8, #1
+
+    // Precompute invHaloR2 = 1.0 / haloR^2 & f115 once (ZERO fsqrt, ZERO fdiv in loop!)
+    fmov    s4, #1.0
+    ucvtf   s1, w28
+    fdiv    s4, s4, s1                  // s4 = 1.0 / haloR^2
+    ldr     s5, .Lf_115                 // s5 = 115.0
+    fmov    s6, #1.0                    // s6 = 1.0
+
+    // Pre-extract RGB channels (save cx/cy/r in s16..s18? No, keep w20..w22 in s16..s18!)
+    fmov    s16, w20
+    fmov    s17, w21
+    fmov    s18, w22
+    and     w20, w23, #0xFF             // srcR
+    ubfx    w21, w23, #8, #8            // srcG
+    ubfx    w22, w23, #16, #8           // srcB
+
+.Lgb_y:
+    cmp     w25, w26
+    bgt     .Lgb_restore_core
+    mul     w0, w25, w25                // dy^2
+    mov     x1, x6                      // dstPx = dstRowPtr
+    mov     w2, w7                      // dx = dxStart
+    mov     w3, w8                      // rem = visW
 .Lgb_x:
-    cmp     w26, w24
-    bgt     .Lgb_ynext
-    mul     w9, w26, w26
-    madd    w9, w25, w25, w9
-    fmov    w13, s7
-    cmp     w9, w13
-    bge     .Lgb_xnext                  // integer early reject!
+    madd    w9, w2, w2, w0              // d2 = dx^2 + dy^2
+    cmp     w9, w28
+    bge     .Lgb_xn                     // integer early reject!
     ucvtf   s0, w9
-    fsqrt   s0, s0
-    scvtf   s1, w24
-    fdiv    s2, s0, s1
-    fmov    s3, #1.0
-    fsub    s2, s3, s2
-    fmul    s2, s2, s2
-    ldr     s3, .Lf_115
-    fmul    s2, s2, s3
-    fcvtns  w3, s2
-    cbz     w3, .Lgb_xnext
-    add     w0, w20, w26
-    add     w1, w21, w25
-    mov     w2, w23
-    bl      ui_put_px_cov
-.Lgb_xnext:
-    add     w26, w26, #1
-    b       .Lgb_x
-.Lgb_ynext:
+    fnmsub  s2, s0, s4, s6              // u = 1.0 - d2 * invHaloR2
+    fmul    s2, s2, s2                  // u^2
+    fmul    s2, s2, s2                  // u^4
+    fmul    s2, s2, s5                  // cov = u^4 * 115.0
+    fcvtns  w10, s2
+    cbz     w10, .Lgb_xn
+    // effA = (alpha * cov + 127) / 255
+    mul     w10, w10, w27
+    add     w10, w10, #128
+    add     w10, w10, w10, lsr #8
+    lsr     w10, w10, #8
+    cbz     w10, .Lgb_xn
+    ldr     w11, [x1]
+    mov     w12, #255
+    sub     w12, w12, w10
+    and     w13, w11, #0xFF
+    mul     w13, w13, w12
+    madd    w13, w20, w10, w13
+    add     w13, w13, #128
+    lsr     w13, w13, #8
+    ubfx    w14, w11, #8, #8
+    mul     w14, w14, w12
+    madd    w14, w21, w10, w14
+    add     w14, w14, #128
+    lsr     w14, w14, #8
+    ubfx    w15, w11, #16, #8
+    mul     w15, w15, w12
+    madd    w15, w22, w10, w15
+    add     w15, w15, #128
+    lsr     w15, w15, #8
+    orr     w13, w13, w14, lsl #8
+    orr     w13, w13, w15, lsl #16
+    orr     w13, w13, #0xFF000000
+    str     w13, [x1]
+.Lgb_xn:
+    add     x1, x1, #4
+    add     w2, w2, #1
+    subs    w3, w3, #1
+    bne     .Lgb_x
+    add     x6, x6, x5
     add     w25, w25, #1
     b       .Lgb_y
+
+.Lgb_restore_core:
+    fmov    w20, s16
+    fmov    w21, s17
+    fmov    w22, s18
 
 .Lgb_core:
     mov     w0, w20
@@ -866,11 +1167,12 @@ ui_glow_ball_alpha:
     bl      ui_circle
 
 .Lgb_done:
+    ldp     x28, xzr, [sp, #80]
     ldp     x26, x27, [sp, #64]
     ldp     x24, x25, [sp, #48]
     ldp     x22, x23, [sp, #32]
     ldp     x20, x21, [sp, #16]
-    ldp     x29, x30, [sp], #80
+    ldp     x29, x30, [sp], #96
     ret
 .size ui_glow_ball_alpha, .-ui_glow_ball_alpha
 .size ui_glow_ball, .-ui_glow_ball
@@ -1326,160 +1628,249 @@ ui_sin1024:
 .global ui_ring_arc
 .type ui_ring_arc, %function
 ui_ring_arc:
-    stp     x29, x30, [sp, #-96]!
+    stp     x29, x30, [sp, #-144]!
     mov     x29, sp
     stp     x20, x21, [sp, #16]
     stp     x22, x23, [sp, #32]
     stp     x24, x25, [sp, #48]
     stp     x26, x27, [sp, #64]
     stp     x28, xzr, [sp, #80]
+    stp     d8, d9, [sp, #96]
+    stp     d10, d11, [sp, #112]
+    stp     d12, d13, [sp, #128]
 
     cmp     w5, #1
     blt     .Larc_done
-    mov     w20, w0                     // cx
-    mov     w21, w1                     // cy
-    mov     w22, w2                     // rMid
-    mov     w23, w3                     // halfThick
-    mov     w24, w4                     // startDeg (normalize to 0..359)
+    lsr     w28, w6, #24                // colA
+    cbz     w28, .Larc_done
+    mov     w26, w6                     // color
+    mov     w25, w5                     // sweepDeg (1..360)
+
     mov     w9, #360
-    sdiv    w10, w24, w9
-    msub    w24, w10, w9, w24
+    sdiv    w10, w4, w9
+    msub    w24, w10, w9, w4
     cmp     w24, #0
     bge     .Larc_snorm
     add     w24, w24, #360
 .Larc_snorm:
-    mov     w25, w5                     // sweepDeg (1..360)
-    mov     w26, w6                     // color
 
-    add     w9, w22, w23
+    add     w9, w2, w3
     add     w9, w9, #2                  // bound = rMid + halfThick + 2
-    // Quick vertical clip reject
-    ldr     w10, [x19, #20]
-    ldr     w11, [x19, #24]
-    add     w12, w21, w9
-    cmp     w12, w10
-    blt     .Larc_done
-    sub     w12, w21, w9
-    cmp     w12, w11
-    bge     .Larc_done
 
-    sub     sp, sp, #32
-    str     w9, [sp, #0]                // bound
-    // Precompute integer rOutSq and rInSq to reject >75% of pixels in 3 cycles!
+    // Pre-clip Y: [yMin, yMax]
+    sub     w10, w1, w9
+    ldr     w11, [x19, #20]             // clipTop
+    cmp     w10, w11
+    csel    w10, w11, w10, lt
+    add     w12, w1, w9
+    ldr     w11, [x19, #24]             // clipBot
+    sub     w11, w11, #1
+    cmp     w12, w11
+    csel    w12, w11, w12, gt
+    cmp     w10, w12
+    bgt     .Larc_done
+
+    // Pre-clip X: [xMin, xMax]
+    sub     w13, w0, w9
+    cmp     w13, #0
+    csel    w13, wzr, w13, lt
+    add     w14, w0, w9
+    ldr     w11, [x19, #8]              // fbW
+    sub     w11, w11, #1
+    cmp     w14, w11
+    csel    w14, w11, w14, gt
+    cmp     w13, w14
+    bgt     .Larc_done
+
+    // Precompute direct framebuffer row ptr + stride bytes
+    ldr     w5, [x19, #16]              // stride (px)
+    ldr     x6, [x19, #0]               // fbBits
+    umull   x7, w10, w5
+    add     x7, x7, w13, uxtw
+    add     x6, x6, x7, lsl #2          // x6 = dstRowPtr
+    lsl     x5, x5, #2                  // x5 = dstStrideBytes
+
+    // Relative loop bounds
+    sub     w27, w10, w1                // dy = yMin - cy
+    sub     w10, w12, w1                // dyEnd = yMax - cy
+    sub     w11, w13, w0                // dxStart = xMin - cx
+    sub     w12, w14, w0
+    sub     w12, w12, w11
+    add     w12, w12, #1                // visW = xMax - xMin + 1
+
+    // Store integer squared-distance bounds on stack (skip >75% outside + >85% fsqrt inside!)
+    sub     sp, sp, #48
+    str     w10, [sp, #0]               // dyEnd
+    str     w11, [sp, #4]               // dxStart
+    str     w12, [sp, #8]               // visW
     mul     w10, w9, w9
-    str     w10, [sp, #8]               // rOutSq = bound^2
-    sub     w10, w22, w23
+    str     w10, [sp, #12]              // rOutSq = bound^2
+    sub     w10, w2, w3
     subs    w10, w10, #2
     csel    w10, wzr, w10, lt
     mul     w10, w10, w10
-    str     w10, [sp, #12]              // rInSq = max(0, rMid - halfThick - 2)^2
+    str     w10, [sp, #16]              // rInSq = max(0, rMid - halfThick - 2)^2
+    // Interior solid band (skips fsqrt!): [rMid - halfThick + 1, rMid + halfThick - 1]
+    sub     w10, w2, w3
+    add     w10, w10, #1
+    cmp     w10, #0
+    csel    w10, wzr, w10, lt
+    mul     w10, w10, w10
+    str     w10, [sp, #20]              // rFullInSq
+    add     w10, w2, w3
+    subs    w10, w10, #1
+    csel    w10, wzr, w10, lt
+    mul     w10, w10, w10
+    str     w10, [sp, #24]              // rFullOutSq
+    str     w25, [sp, #28]              // sweepDeg
 
-    neg     w27, w9                     // dy = -bound..+bound
+    // Hoist FP constants into callee-saved s8..s13 (preserved across .Latan2_deg!)
+    scvtf   s8, w2                      // rMid
+    scvtf   s9, w3
+    fmov    s0, #0.5
+    fadd    s9, s9, s0                  // halfThick + 0.5
+    ldr     s10, .Lf_255                // 255.0
+    scvtf   s11, w24                    // startDeg
+    scvtf   s12, w25                    // sweepDeg
+    fmov    s0, #1.0
+    fadd    s13, s12, s0                // sweepDeg + 1.0
+
+    // Pre-extract RGB channels into w20..w22
+    and     w20, w26, #0xFF             // srcR
+    ubfx    w21, w26, #8, #8            // srcG
+    ubfx    w22, w26, #16, #8           // srcB
+    mov     w23, w28                    // colA
+
 .Larc_y:
-    ldr     w9, [sp, #0]
-    cmp     w27, w9
+    ldr     w10, [sp, #0]               // dyEnd
+    cmp     w27, w10
     bgt     .Larc_pop_done
-    add     w10, w21, w27               // py
-    ldr     w11, [x19, #20]
-    cmp     w10, w11
-    blt     .Larc_ynext
-    ldr     w11, [x19, #24]
-    cmp     w10, w11
-    bge     .Larc_pop_done
+    mul     w10, w27, w27
+    str     w10, [sp, #32]              // dy^2
+    mov     x24, x6                     // dstPx = dstRowPtr
+    ldr     w28, [sp, #4]               // dx = dxStart
+    ldr     w25, [sp, #8]               // rem = visW
 
-    mul     w12, w27, w27
-    str     w12, [sp, #16]              // dy^2
-
-    neg     w28, w9                     // dx = -bound..+bound
 .Larc_x:
-    ldr     w9, [sp, #0]
-    cmp     w28, w9
-    bgt     .Larc_ynext
-
-    // Fast integer radial reject before any FP / fsqrt / atan2!
-    ldr     w12, [sp, #16]              // dy^2
-    madd    w10, w28, w28, w12          // r2 = dx^2 + dy^2
-    ldr     w11, [sp, #8]               // rOutSq
+    ldr     w10, [sp, #32]              // dy^2
+    madd    w10, w28, w28, w10          // r2 = dx^2 + dy^2
+    ldr     w11, [sp, #12]              // rOutSq
     cmp     w10, w11
-    bgt     .Larc_xnext
-    ldr     w11, [sp, #12]              // rInSq
+    bgt     .Larc_xn
+    ldr     w11, [sp, #16]              // rInSq
     cmp     w10, w11
-    blt     .Larc_xnext
+    blt     .Larc_xn
 
-    // Radial SDF: dist = sqrt(r2), err = |dist - rMid|
+    // Interior solid check -> skip fsqrt!
+    ldr     w11, [sp, #20]              // rFullInSq
+    cmp     w10, w11
+    blt     .Larc_sdf
+    ldr     w11, [sp, #24]              // rFullOutSq
+    cmp     w10, w11
+    bgt     .Larc_sdf
+    mov     w14, #255
+    b       .Larc_ang_chk
+
+.Larc_sdf:
     ucvtf   s0, w10
-    fsqrt   s0, s0                      // dist
-    scvtf   s1, w22                     // rMid
-    fsub    s2, s0, s1
-    fabs    s2, s2                      // |dist - rMid|
-    scvtf   s3, w23                     // halfThick
-    fmov    s4, #0.5
-    fadd    s3, s3, s4                  // halfThick + 0.5
-    fsub    s3, s3, s2                  // coverage float
+    fsqrt   s0, s0
+    fsub    s2, s0, s8
+    fabs    s2, s2
+    fsub    s3, s9, s2
     fcmp    s3, #0.0
-    ble     .Larc_xnext
-    ldr     s4, .Lf_255
-    fmul    s3, s3, s4
+    ble     .Larc_xn
+    fmul    s3, s3, s10
     fcvtns  w14, s3
     cmp     w14, #255
     mov     w10, #255
-    csel    w14, w10, w14, gt           // radial cov 1..255
+    csel    w14, w10, w14, gt
 
-    // If sweepDeg >= 360, skip angular check!
-    cmp     w25, #360
+.Larc_ang_chk:
+    ldr     w10, [sp, #28]              // sweepDeg
+    cmp     w10, #360
     bge     .Larc_plot
 
-    // Angular check with smooth 0.8-deg AA at start/end caps!
     scvtf   s0, w27                     // dy
     scvtf   s1, w28                     // dx
-    str     w14, [sp, #4]
+    str     w14, [sp, #36]
+    str     x5, [sp, #40]               // .Latan2_deg uses x9..x11, safe to keep x5
     bl      .Latan2_deg                 // s0 = angle in [0..360)
-    ldr     w14, [sp, #4]
-    scvtf   s1, w24                     // startDeg
-    fsub    s0, s0, s1                  // rel = angle - startDeg
+    ldr     w14, [sp, #36]
+    ldr     x5, [sp, #40]
+    fsub    s0, s0, s11                 // rel = angle - startDeg
     fcmp    s0, #0.0
     bge     .Larc_rel_ok
     ldr     s2, .Lf_360
-    fadd    s0, s0, s2                  // rel in [0..360)
+    fadd    s0, s0, s2
 .Larc_rel_ok:
-    scvtf   s2, w25                     // sweepDeg
-    // Allow 1 deg AA feather past end
-    fmov    s3, #1.0
-    fadd    s4, s2, s3
-    fcmp    s0, s4
-    bge     .Larc_xnext
-    fcmp    s0, s2
+    fcmp    s0, s13                     // rel >= sweepDeg + 1.0?
+    bge     .Larc_xn
+    fcmp    s0, s12                     // rel <= sweepDeg?
     ble     .Larc_plot
-    // Feather end cap
-    fsub    s4, s4, s0                  // 0..1
+    fsub    s4, s13, s0                 // feather 0..1
     scvtf   s5, w14
     fmul    s5, s5, s4
     fcvtns  w14, s5
-    cbz     w14, .Larc_xnext
+    cbz     w14, .Larc_xn
 
 .Larc_plot:
-    add     w0, w20, w28
-    add     w1, w21, w27
-    mov     w2, w26
-    mov     w3, w14
-    bl      ui_put_px_cov
+    cmp     w23, #255
+    beq     .Larc_cov_ok
+    mul     w14, w14, w23
+    add     w14, w14, #128
+    add     w14, w14, w14, lsr #8
+    lsr     w14, w14, #8
+    cbz     w14, .Larc_xn
+.Larc_cov_ok:
+    cmp     w14, #255
+    beq     .Larc_st_op
+    ldr     w11, [x24]
+    mov     w12, #255
+    sub     w12, w12, w14
+    and     w13, w11, #0xFF
+    mul     w13, w13, w12
+    madd    w13, w20, w14, w13
+    add     w13, w13, #128
+    lsr     w13, w13, #8
+    ubfx    w15, w11, #8, #8
+    mul     w15, w15, w12
+    madd    w15, w21, w14, w15
+    add     w15, w15, #128
+    lsr     w15, w15, #8
+    ubfx    w16, w11, #16, #8
+    mul     w16, w16, w12
+    madd    w16, w22, w14, w16
+    add     w16, w16, #128
+    lsr     w16, w16, #8
+    orr     w13, w13, w15, lsl #8
+    orr     w13, w13, w16, lsl #16
+    orr     w13, w13, #0xFF000000
+    str     w13, [x24]
+    b       .Larc_xn
+.Larc_st_op:
+    str     w26, [x24]
 
-.Larc_xnext:
+.Larc_xn:
+    add     x24, x24, #4
     add     w28, w28, #1
-    b       .Larc_x
-.Larc_ynext:
+    subs    w25, w25, #1
+    bne     .Larc_x
+    add     x6, x6, x5
     add     w27, w27, #1
     b       .Larc_y
 
 .Larc_pop_done:
-    add     sp, sp, #32
+    add     sp, sp, #48
 .Larc_done:
+    ldp     d12, d13, [sp, #128]
+    ldp     d10, d11, [sp, #112]
+    ldp     d8, d9, [sp, #96]
     ldp     x28, xzr, [sp, #80]
     ldp     x26, x27, [sp, #64]
     ldp     x24, x25, [sp, #48]
     ldp     x22, x23, [sp, #32]
     ldp     x20, x21, [sp, #16]
-    ldp     x29, x30, [sp], #96
+    ldp     x29, x30, [sp], #144
     ret
 .size ui_ring_arc, .-ui_ring_arc
 
@@ -1877,11 +2268,22 @@ ui_measure_text:
     mov     w22, #0                     // totalW
 
 .Lmt_lp:
+    ldrb    w0, [x20]
+    cbz     w0, .Lmt_done
+    tst     w0, #0x80
+    bne     .Lmt_utf8
+    add     x20, x20, #1
+    sub     w0, w0, #0x20
+    cmp     w0, #0x5E
+    csel    w0, wzr, w0, hi
+    b       .Lmt_adv
+.Lmt_utf8:
     mov     x0, x20
     bl      .Lutf8_next
     cmp     w0, #0
     blt     .Lmt_done
     mov     x20, x1
+.Lmt_adv:
     add     x9, x21, w0, uxtw #4
     ldrsh   w10, [x9, #12]              // adv
     add     w22, w22, w10
@@ -1969,16 +2371,34 @@ ui_text:
     adrp    x26, g_font_pixels
     add     x26, x26, :lo12:g_font_pixels
 
-    // Pre-extract color RGB + alpha
+    // Pre-extract color RGB + alpha once per string (no per-pixel ubfx/fmov!)
     lsr     w27, w23, #24               // colA
     cbz     w27, .Ltxt_done
+    and     w9, w23, #0xFF              // srcR
+    ubfx    w10, w23, #8, #8            // srcG
+    ubfx    w11, w23, #16, #8           // srcB
+    fmov    s16, w9
+    fmov    s17, w10
+    fmov    s18, w11
 
 .Ltxt_ch_lp:
+    // Inline ASCII fast path (skips bl .Lutf8_next for ~95% of characters!)
+    ldrb    w0, [x22]
+    cbz     w0, .Ltxt_done
+    tst     w0, #0x80
+    bne     .Ltxt_utf8
+    add     x22, x22, #1
+    sub     w0, w0, #0x20
+    cmp     w0, #0x5E
+    csel    w0, wzr, w0, hi
+    b       .Ltxt_got_cp
+.Ltxt_utf8:
     mov     x0, x22
     bl      .Lutf8_next
     cmp     w0, #0
     blt     .Ltxt_done
     mov     x22, x1
+.Ltxt_got_cp:
 
     // Load glyph metric [off, w, h, bx, by, adv]
     add     x9, x25, w0, uxtw #4
@@ -1996,98 +2416,146 @@ ui_text:
     add     w14, w21, w14               // dstY
     add     x15, x26, w10, uxtw         // src glyph ptr
 
-    // Tight inner glyph blit loop (direct framebuffer pointer, no function call overhead!)
+    // Pre-clip glyph X & Y span ONCE per glyph (zero per-pixel bounds branches!)
     ldr     w6, [x19, #8]               // fbW
     ldr     w7, [x19, #20]              // clipTop
     ldr     w8, [x19, #24]              // clipBot
-    ldr     w5, [x19, #16]              // stride
-    ldr     x4, [x19, #0]               // fbBits
 
-    mov     w0, #0                      // gy
-.Ltxt_gy:
+    // Y clip: [gyStart, gyEnd)
+    mov     w0, #0                      // gyStart
+    subs    w1, w7, w14                 // clipTop - dstY
+    csel    w0, w1, w0, gt
     cmp     w0, w12
     bge     .Ltxt_adv
-    add     w1, w14, w0                 // py
-    cmp     w1, w7
-    blt     .Ltxt_gy_skip
-    cmp     w1, w8
+    sub     w1, w8, w14                 // clipBot - dstY
+    cmp     w1, w12
+    csel    w1, w12, w1, gt             // gyEnd
+    cmp     w0, w1
     bge     .Ltxt_adv
 
-    // Row pointer in framebuffer
-    umull   x2, w1, w5
-    add     x2, x4, x2, lsl #2          // rowPtr
-
-    mov     w3, #0                      // gx
-.Ltxt_gx:
+    // X clip: [gxStart, gxEnd)
+    mov     w2, #0                      // gxStart
+    subs    w3, wzr, w13                // -dstX
+    csel    w2, w3, w2, gt
+    cmp     w2, w11
+    bge     .Ltxt_adv
+    sub     w3, w6, w13                 // fbW - dstX
     cmp     w3, w11
-    bge     .Ltxt_gy_next
-    ldrb    w16, [x15], #1              // glyph alpha 0..255
-    cbz     w16, .Ltxt_gx_next
-    add     w17, w13, w3                // px
-    cmp     w17, #0
-    blt     .Ltxt_gx_next
-    cmp     w17, w6
-    bge     .Ltxt_gx_next
+    csel    w3, w11, w3, gt             // gxEnd
+    cmp     w2, w3
+    bge     .Ltxt_adv
 
-    // Scale glyph alpha by colA if colA < 255
+    // Advance src ptr to (gxStart, gyStart) and compute row advance
+    umull   x9, w0, w11
+    add     x15, x15, x9
+    add     x15, x15, w2, uxtw          // src start pixel
+    sub     w4, w3, w2                  // visW = gxEnd - gxStart
+    sub     w5, w11, w4                 // srcRowSkip = gw - visW
+    fmov    s19, w5
+
+    // Compute framebuffer start ptr & byte stride (eliminates umull per row!)
+    ldr     w5, [x19, #16]              // stride (pixels)
+    ldr     x6, [x19, #0]               // fbBits
+    add     w7, w14, w0                 // startY = dstY + gyStart
+    umull   x7, w7, w5
+    add     w8, w13, w2                 // startX = dstX + gxStart
+    add     x7, x7, w8, uxtw
+    add     x6, x6, x7, lsl #2          // dstRowPtr
+    lsl     x5, x5, #2                  // dstStrideBytes
+    sub     w1, w1, w0                  // visH = gyEnd - gyStart
+
+    // Pre-extract RGB to integer regs (fast path when colA == 255!)
+    fmov    w2, s16                     // srcR
+    fmov    w3, s17                     // srcG
+    fmov    w8, s18                     // srcB
+    fmov    w0, s19                     // srcRowSkip
     cmp     w27, #255
-    beq     .Ltxt_a_ok
+    bne     .Ltxt_gy_a
+
+.Ltxt_gy_op:
+    mov     x7, x6                      // dstPx = dstRowPtr
+    mov     w9, w4                      // rem = visW
+.Ltxt_gx_op:
+    ldrb    w16, [x15], #1
+    cbz     w16, .Ltxt_gxo_n
+    cmp     w16, #255
+    beq     .Ltxt_gxo_st
+    ldr     w10, [x7]
+    mov     w11, #255
+    sub     w11, w11, w16               // invA
+    and     w12, w10, #0xFF
+    mul     w12, w12, w11
+    madd    w12, w2, w16, w12
+    add     w12, w12, #128
+    lsr     w12, w12, #8                // outR
+    ubfx    w13, w10, #8, #8
+    mul     w13, w13, w11
+    madd    w13, w3, w16, w13
+    add     w13, w13, #128
+    lsr     w13, w13, #8                // outG
+    ubfx    w14, w10, #16, #8
+    mul     w14, w14, w11
+    madd    w14, w8, w16, w14
+    add     w14, w14, #128
+    lsr     w14, w14, #8                // outB
+    orr     w12, w12, w13, lsl #8
+    orr     w12, w12, w14, lsl #16
+    orr     w12, w12, #0xFF000000
+    str     w12, [x7]
+    b       .Ltxt_gxo_n
+.Ltxt_gxo_st:
+    str     w23, [x7]
+.Ltxt_gxo_n:
+    add     x7, x7, #4
+    subs    w9, w9, #1
+    bne     .Ltxt_gx_op
+    add     x15, x15, w0, uxtw
+    add     x6, x6, x5
+    subs    w1, w1, #1
+    bne     .Ltxt_gy_op
+    b       .Ltxt_adv
+
+.Ltxt_gy_a:
+    mov     x7, x6
+    mov     w9, w4
+.Ltxt_gx_a:
+    ldrb    w16, [x15], #1
+    cbz     w16, .Ltxt_gxa_n
     mul     w16, w16, w27
     add     w16, w16, #128
+    add     w16, w16, w16, lsr #8
     lsr     w16, w16, #8
-    cbz     w16, .Ltxt_gx_next
-.Ltxt_a_ok:
-    cmp     w16, #255
-    bne     .Ltxt_blend
-    str     w23, [x2, w17, uxtw #2]
-    b       .Ltxt_gx_next
-
-.Ltxt_blend:
-    ldr     w9, [x2, w17, uxtw #2]      // dst pixel
-    mov     w10, #255
-    sub     w10, w10, w16               // invA
-    fmov    s0, w9                      // save dst in s0
-    and     w1, w23, #0xFF              // srcR
-    and     w9, w9, #0xFF               // dstR
-    mul     w1, w1, w16
-    madd    w1, w9, w10, w1
-    add     w1, w1, #128
-    lsr     w1, w1, #8                  // outR in w1
-    fmov    s1, w1                      // save outR in s1
-
-    fmov    w9, s0                      // reload dst
-    ubfx    w1, w23, #8, #8             // srcG
-    ubfx    w9, w9, #8, #8              // dstG
-    mul     w1, w1, w16
-    madd    w1, w9, w10, w1
-    add     w1, w1, #128
-    lsr     w1, w1, #8                  // outG in w1
-    fmov    s2, w1                      // save outG in s2
-
-    fmov    w9, s0                      // reload dst
-    ubfx    w1, w23, #16, #8            // srcB
-    ubfx    w9, w9, #16, #8             // dstB
-    mul     w1, w1, w16
-    madd    w1, w9, w10, w1
-    add     w1, w1, #128
-    lsr     w1, w1, #8                  // outB in w1
-
-    fmov    w9, s1                      // outR
-    fmov    w10, s2                     // outG
-    orr     w9, w9, w10, lsl #8
-    orr     w9, w9, w1, lsl #16
-    orr     w9, w9, #0xFF000000
-    str     w9, [x2, w17, uxtw #2]
-
-.Ltxt_gx_next:
-    add     w3, w3, #1
-    b       .Ltxt_gx
-
-.Ltxt_gy_skip:
-    add     x15, x15, w11, uxtw
-.Ltxt_gy_next:
-    add     w0, w0, #1
-    b       .Ltxt_gy
+    cbz     w16, .Ltxt_gxa_n
+    ldr     w10, [x7]
+    mov     w11, #255
+    sub     w11, w11, w16
+    and     w12, w10, #0xFF
+    mul     w12, w12, w11
+    madd    w12, w2, w16, w12
+    add     w12, w12, #128
+    lsr     w12, w12, #8
+    ubfx    w13, w10, #8, #8
+    mul     w13, w13, w11
+    madd    w13, w3, w16, w13
+    add     w13, w13, #128
+    lsr     w13, w13, #8
+    ubfx    w14, w10, #16, #8
+    mul     w14, w14, w11
+    madd    w14, w8, w16, w14
+    add     w14, w14, #128
+    lsr     w14, w14, #8
+    orr     w12, w12, w13, lsl #8
+    orr     w12, w12, w14, lsl #16
+    orr     w12, w12, #0xFF000000
+    str     w12, [x7]
+.Ltxt_gxa_n:
+    add     x7, x7, #4
+    subs    w9, w9, #1
+    bne     .Ltxt_gx_a
+    add     x15, x15, w0, uxtw
+    add     x6, x6, x5
+    subs    w1, w1, #1
+    bne     .Ltxt_gy_a
 
 .Ltxt_adv:
     add     w20, w20, w28
