@@ -2998,7 +2998,7 @@ render_settings_modal:
 
 .Lsub_names_base:
 .Ln0: .asciz "Écran", "Screen"
-.Ln1: .asciz "CPU (ASM freq)", "CPU (ASM)"
+.Ln1: .asciz "CPU", "CPU"
 .Ln2: .asciz "Modem 4G/5G", "4G/5G Modem"
 .Ln3: .asciz "Wi-Fi", "Wi-Fi"
 .Ln4: .asciz "Bluetooth", "Bluetooth"
