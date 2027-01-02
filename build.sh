@@ -47,6 +47,7 @@ cat > "$BUILD/exports.map" << 'EOF'
 EOF
 
 "$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborne_arm64.s" -o "$BUILD/obj/reborne_arm64.o"
+"$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborne_gpu_arm64.s" -o "$BUILD/obj/reborne_gpu_arm64.o"
 "$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborne_font_arm64.s" -o "$BUILD/obj/reborne_font_arm64.o"
 "$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborne_ui_arm64.s" -o "$BUILD/obj/reborne_ui_arm64.o"
 "$NDK_BIN/clang" -target aarch64-linux-android26 -c "$ROOT/native/reborne_ui_tab1_arm64.s" -o "$BUILD/obj/reborne_ui_tab1_arm64.o"
@@ -54,9 +55,9 @@ EOF
     --version-script="$BUILD/exports.map" \
     -z max-page-size=16384 -z noexecstack \
     -soname libreborne.so \
-    "$BUILD/obj/reborne_arm64.o" "$BUILD/obj/reborne_font_arm64.o" \
+    "$BUILD/obj/reborne_arm64.o" "$BUILD/obj/reborne_gpu_arm64.o" "$BUILD/obj/reborne_font_arm64.o" \
     "$BUILD/obj/reborne_ui_arm64.o" "$BUILD/obj/reborne_ui_tab1_arm64.o" \
-    -L"$NDK_LIB/aarch64-linux-android/26" -landroid \
+    -L"$NDK_LIB/aarch64-linux-android/26" -landroid -lEGL -lGLESv2 \
     -o "$BUILD/apk/lib/arm64-v8a/libreborne.so"
 "$NDK_BIN/llvm-objcopy" --remove-section=.comment "$BUILD/apk/lib/arm64-v8a/libreborne.so"
 

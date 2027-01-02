@@ -241,6 +241,9 @@ ui_put_px_cov:
 .global ui_fill_rect
 .type ui_fill_rect, %function
 ui_fill_rect:
+    adrp    x9, g_gpu_active
+    ldr     w9, [x9, :lo12:g_gpu_active]
+    cbnz    w9, gpu_fill_rect
     cmp     w2, #0
     ble     .Lfr_ret
     cmp     w3, #0
@@ -449,6 +452,9 @@ ui_fill_rect:
 .global ui_rrect
 .type ui_rrect, %function
 ui_rrect:
+    adrp    x9, g_gpu_active
+    ldr     w9, [x9, :lo12:g_gpu_active]
+    cbnz    w9, gpu_rrect
     stp     x29, x30, [sp, #-96]!
     mov     x29, sp
     stp     x20, x21, [sp, #16]
@@ -835,6 +841,9 @@ ui_rrect:
 .global ui_circle
 .type ui_circle, %function
 ui_circle:
+    adrp    x9, g_gpu_active
+    ldr     w9, [x9, :lo12:g_gpu_active]
+    cbnz    w9, gpu_circle
     stp     x29, x30, [sp, #-96]!
     mov     x29, sp
     stp     x20, x21, [sp, #16]
@@ -1007,6 +1016,9 @@ ui_glow_ball:
 .global ui_glow_ball_alpha
 .type ui_glow_ball_alpha, %function
 ui_glow_ball_alpha:
+    adrp    x9, g_gpu_active
+    ldr     w9, [x9, :lo12:g_gpu_active]
+    cbnz    w9, gpu_glow_ball_alpha
     stp     x29, x30, [sp, #-96]!
     mov     x29, sp
     stp     x20, x21, [sp, #16]
@@ -1184,6 +1196,9 @@ ui_glow_ball_alpha:
 .global ui_line
 .type ui_line, %function
 ui_line:
+    adrp    x9, g_gpu_active
+    ldr     w9, [x9, :lo12:g_gpu_active]
+    cbnz    w9, gpu_line
     stp     x29, x30, [sp, #-96]!
     mov     x29, sp
     stp     x20, x21, [sp, #16]
@@ -1478,6 +1493,9 @@ ui_dashed_line:
 .global ui_area_col
 .type ui_area_col, %function
 ui_area_col:
+    adrp    x9, g_gpu_active
+    ldr     w9, [x9, :lo12:g_gpu_active]
+    cbnz    w9, gpu_area_col
     stp     x29, x30, [sp, #-64]!
     mov     x29, sp
     stp     x20, x21, [sp, #16]
@@ -1628,6 +1646,9 @@ ui_sin1024:
 .global ui_ring_arc
 .type ui_ring_arc, %function
 ui_ring_arc:
+    adrp    x9, g_gpu_active
+    ldr     w9, [x9, :lo12:g_gpu_active]
+    cbnz    w9, gpu_ring_arc
     stp     x29, x30, [sp, #-144]!
     mov     x29, sp
     stp     x20, x21, [sp, #16]
@@ -2414,6 +2435,21 @@ ui_text:
 
     add     w13, w20, w13               // dstX
     add     w14, w21, w14               // dstY
+
+    // Hardware-accelerated batched GL_ALPHA glyph path!
+    adrp    x9, g_gpu_active
+    ldr     w9, [x9, :lo12:g_gpu_active]
+    cbz     w9, .Ltxt_cpu_glyph
+    add     w4, w0, w24, lsl #7         // global glyph idx = styleId*128 + glyphIdx
+    mov     w0, w13                     // dstX
+    mov     w1, w14                     // dstY
+    mov     w2, w11                     // gw
+    mov     w3, w12                     // gh
+    mov     w5, w23                     // color
+    bl      gpu_text_glyph
+    b       .Ltxt_adv
+
+.Ltxt_cpu_glyph:
     add     x15, x26, w10, uxtw         // src glyph ptr
 
     // Pre-clip glyph X & Y span ONCE per glyph (zero per-pixel bounds branches!)
@@ -2903,6 +2939,8 @@ fmt_dec:
 // ============================================================================
 .bss
 .align 4
+.global g_font_ready, g_font_metrics, g_font_pixels
+.hidden g_font_ready, g_font_metrics, g_font_pixels
 g_font_ready:   .skip 4
 g_font_ascents: .skip 32                // 7 ints
 g_font_metrics: .skip 14336             // 7 * 128 * 16 bytes

@@ -788,6 +788,9 @@ Java_com_reborne_power_NativeCore_nativeUiSetSurface:
     ldr     x0, [x9, :lo12:g_win]
     cbz     x0, .Lss_new
     str     xzr, [x9, :lo12:g_win]
+    stp     x0, xzr, [sp, #-16]!
+    bl      gpu_destroy_surface
+    ldp     x0, xzr, [sp], #16
     bl      ANativeWindow_release
 
 .Lss_new:
@@ -878,6 +881,15 @@ Java_com_reborne_power_NativeCore_nativeUiSetSurface:
 
     mov     w3, #1                      // WINDOW_FORMAT_RGBA_8888
     bl      ANativeWindow_setBuffersGeometry
+
+    // Initialize pure-ASM OpenGL ES 2.0 / EGL hardware backend (auto-fallback CPU if fail)
+    adrp    x9, g_win
+    ldr     x0, [x9, :lo12:g_win]
+    adrp    x9, g_buf_w
+    ldr     w1, [x9, :lo12:g_buf_w]
+    adrp    x9, g_buf_h
+    ldr     w2, [x9, :lo12:g_buf_h]
+    bl      gpu_init
 
 .Lss_ret:
     ldp     x23, x24, [sp, #48]
@@ -1508,13 +1520,42 @@ Java_com_reborne_power_NativeCore_nativeUiRender:
     ldr     x20, [x9, :lo12:g_win]
     cbz     x20, .Lr_exit
 
+    // Try pure-ASM OpenGL ES 2.0 hardware backend first!
+    mov     x19, sp
+    adrp    x9, g_buf_w
+    ldr     w24, [x9, :lo12:g_buf_w]
+    adrp    x9, g_buf_h
+    ldr     w25, [x9, :lo12:g_buf_h]
+    mov     w0, w24
+    mov     w1, w25
+    bl      gpu_begin_frame
+    cbz     w0, .Lr_cpu_lock
+
+    // GPU path: zero CPU framebuffer lock, zero 10 MB memory clears!
+    mov     w27, #1                     // isGpu = 1
+    str     xzr, [x19, #0]
+    str     w24, [x19, #8]
+    str     w25, [x19, #12]
+    str     w24, [x19, #16]
+    str     wzr, [x19, #20]
+    str     w25, [x19, #24]
+    str     wzr, [x19, #28]
+    adrp    x9, g_hits
+    add     x9, x9, :lo12:g_hits
+    str     x9, [x19, #32]
+    str     wzr, [x19, #40]             // ctx->xShift = 0
+    str     w24, [x19, #48]             // ctx->fullW
+    str     xzr, [x19, #64]             // base bits unused on GPU
+    b       .Lr_ctx_ready
+
+.Lr_cpu_lock:
+    mov     w27, #0                     // isGpu = 0 (CPU fallback)
     mov     x0, x20
     add     x1, sp, #48
     mov     x2, #0
     bl      ANativeWindow_lock
     cbnz    w0, .Lr_exit
 
-    mov     x19, sp
     ldr     x9, [sp, #64]               // buf.bits (ANativeWindow_Buffer offset +16 -> 48+16=64!)
     cbz     x9, .Lr_unlock
     str     x9, [x19, #0]
@@ -1532,6 +1573,7 @@ Java_com_reborne_power_NativeCore_nativeUiRender:
     str     x9, [x19, #32]
     str     wzr, [x19, #40]             // ctx->xShift = 0
 
+.Lr_ctx_ready:
     // 1) Compute stickyEnd FIRST so ui_clear_from skips the occluded header!
     adrp    x9, g_prefs_flags
     ldr     w21, [x9, :lo12:g_prefs_flags]
@@ -1545,13 +1587,18 @@ Java_com_reborne_power_NativeCore_nativeUiRender:
     csel    w9, w10, w9, ne
     add     w23, w22, w9                // stickyEnd
 
-    // NEON Background Clear ONLY below stickyEnd (saves ~1.5 MB dead writes/frame!)
+    // Background Clear (instant glClear on GPU tile RAM, or NEON clear below stickyEnd on CPU!)
     tst     w21, #1
     ldr     w0, =C_BG_DARK
     ldr     w10, =C_BG_AMOLED
     csel    w0, w10, w0, ne
+    cbz     w27, .Lr_clr_cpu
+    bl      gpu_clear
+    b       .Lr_clr_done
+.Lr_clr_cpu:
     mov     w1, w23
     bl      ui_clear_from
+.Lr_clr_done:
 
     // 2) Scrollable Tab Content (clipped below sticky header+tabs)
     str     w23, [x19, #20]
@@ -1870,6 +1917,10 @@ Java_com_reborne_power_NativeCore_nativeUiRender:
     str     w9, [x10, :lo12:g_hit_cnt]
 
 .Lr_unlock:
+    cbz     w27, .Lr_cpu_unlock
+    bl      gpu_end_frame
+    b       .Lr_exit
+.Lr_cpu_unlock:
     mov     x0, x20
     bl      ANativeWindow_unlockAndPost
 
