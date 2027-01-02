@@ -214,6 +214,11 @@ public final class ConsumptionAnalyzer {
                 inGlobal = false;
                 continue;
             }
+            if (tr.isEmpty()) {
+                inGlobal = false;
+                currentUidKey = null;
+                continue;
+            }
             if (tr.startsWith("UID ") || tr.startsWith("Uid ")) {
                 inGlobal = false;
                 int colon = tr.indexOf(':');
@@ -223,7 +228,7 @@ public final class ConsumptionAnalyzer {
                     String rest = tr.substring(colon + 1).trim();
                     String firstTok = rest.split("\\s+")[0];
                     double mah = parseDouble(firstTok, 0);
-                    if (mah >= 0.05) uidMap.put(uidKey, mah);
+                    if (mah >= 0.001) uidMap.put(uidKey, mah);
                     // Legacy Android 8-13 format: "UID u0a250: 12.4 ( cpu=8.1 wifi=2.3 radio=2.0 )"
                     int lp = rest.indexOf('(');
                     int rp = rest.lastIndexOf(')');
@@ -231,7 +236,8 @@ public final class ConsumptionAnalyzer {
                         parseUidComponentTokens(rest.substring(lp + 1, rp), uidKey, compUidMaps);
                     }
                 }
-            } else if (currentUidKey != null && line.startsWith("      ") && tr.contains("=")) {
+            } else if (currentUidKey != null && line.startsWith("      ") && tr.contains("=")
+                    && !tr.startsWith("(")) {
                 // Modern Android 14-17 format: "      wifi=0.0155 wifi:bg=0.00275 GPU=0.217"
                 parseUidComponentTokens(tr, currentUidKey, compUidMaps);
             } else if (inGlobal && line.startsWith("    ") && !line.startsWith("        ")) {
@@ -274,43 +280,105 @@ public final class ConsumptionAnalyzer {
         double denom = Math.max(1.0, Math.max(r.totalDrainMah, totalUid));
 
         PackageManager pm = appCtx.getPackageManager();
-        int limit = Math.min(10, uidList.size());
-        for (int i = 0; i < limit; i++) {
-            Map.Entry<String, Double> e = uidList.get(i);
-            String uidStr = e.getKey();
+        List<AppItem> allApps = new ArrayList<>(uidMap.size());
+        for (Map.Entry<String, Double> e : uidMap.entrySet()) {
             double mah = e.getValue();
-            if (mah < 0.1 && r.apps.size() >= 3) break;
-            int pct = Math.max(1, (int) Math.round((mah * 100.0) / denom));
+            if (mah <= 0.0001) continue;
+            String uidStr = e.getKey();
             int uidNum = parseAndroidUid(uidStr);
             String pkg = uidToPkg.get(uidNum);
             String appName = pkg != null ? resolvePackageName(pm, pkg) : resolveUidName(pm, uidStr);
-            r.apps.add(new AppItem(appName, pkg != null ? pkg : ("UID " + uidStr), mah, 0L, pct));
+            allApps.add(new AppItem(appName, pkg != null ? pkg : ("UID " + uidStr), mah, 0L, 0));
         }
+        r.apps.addAll(normalizeAndCap(allApps, 8));
 
-        // Build per-component top-5 app lists (0=Screen, 1=CPU, 2=Modem, 3=Wi-Fi, 4=BT, 5=NFC, 6=GPS, 7=GPU/SoC)
+        // Build per-component top-5 app lists (exact 100% sum via Largest Remainder + "Other" bucket!)
         for (int c = 0; c < 8; c++) {
-            List<Map.Entry<String, Double>> cl = new ArrayList<>(compUidMaps[c].entrySet());
-            Collections.sort(cl, (a, b) -> Double.compare(b.getValue(), a.getValue()));
-            double cTot = 0.0;
-            for (Map.Entry<String, Double> e : cl) cTot += e.getValue();
-            int cLim = Math.min(5, cl.size());
-            for (int i = 0; i < cLim; i++) {
-                Map.Entry<String, Double> e = cl.get(i);
-                String uidStr = e.getKey();
+            List<AppItem> rawComp = new ArrayList<>(compUidMaps[c].size());
+            for (Map.Entry<String, Double> e : compUidMaps[c].entrySet()) {
                 double mah = e.getValue();
-                int pct = cTot > 0.0 ? Math.max(1, (int) Math.round((mah * 100.0) / cTot)) : 0;
+                if (mah <= 0.00001) continue;
+                String uidStr = e.getKey();
                 int uidNum = parseAndroidUid(uidStr);
                 String pkg = uidToPkg.get(uidNum);
                 String appName = pkg != null ? resolvePackageName(pm, pkg) : resolveUidName(pm, uidStr);
-                r.appsByComponent[c].add(new AppItem(appName, pkg != null ? pkg : ("UID " + uidStr), mah, 0L, pct));
+                rawComp.add(new AppItem(appName, pkg != null ? pkg : ("UID " + uidStr), mah, 0L, 0));
             }
+            r.appsByComponent[c].addAll(normalizeAndCap(rawComp, 5));
         }
-        // If Android 16/17 ODPM omits per-UID cpu=, fall back to top active apps for CPU (component 1)
-        if (r.appsByComponent[1].isEmpty() && !r.apps.isEmpty()) {
-            int cLim = Math.min(5, r.apps.size());
-            for (int i = 0; i < cLim; i++) r.appsByComponent[1].add(r.apps.get(i));
+        // If Android 16/17 ODPM omits per-UID cpu=, fall back to normalized top-5 active apps for CPU (component 1)
+        if (r.appsByComponent[1].isEmpty() && !allApps.isEmpty()) {
+            r.appsByComponent[1].addAll(normalizeAndCap(allApps, 5));
         }
         return r;
+    }
+
+    /**
+     * Sorts apps by descending mAh, folds any tail beyond maxRows into an "Other (N)" row so no share
+     * is silently dropped, and computes integer percentages via the Largest Remainder (Hamilton) method
+     * so displayed percentages ALWAYS sum to 100% exactly!
+     */
+    private static List<AppItem> normalizeAndCap(List<AppItem> raw, int maxRows) {
+        List<AppItem> out = new ArrayList<>();
+        if (raw == null || raw.isEmpty() || maxRows <= 0) return out;
+        List<AppItem> sorted = new ArrayList<>(raw);
+        Collections.sort(sorted, (a, b) -> Double.compare(b.mah, a.mah));
+
+        double total = 0.0;
+        for (AppItem a : sorted) total += a.mah;
+        if (total <= 0.0) return out;
+
+        List<AppItem> kept = new ArrayList<>(Math.min(maxRows, sorted.size()));
+        if (sorted.size() <= maxRows) {
+            kept.addAll(sorted);
+        } else {
+            int keepN = Math.max(1, maxRows - 1);
+            for (int i = 0; i < keepN; i++) kept.add(sorted.get(i));
+            double restMah = 0.0;
+            long restFg = 0L;
+            int restCount = sorted.size() - keepN;
+            for (int i = keepN; i < sorted.size(); i++) {
+                restMah += sorted.get(i).mah;
+                restFg += sorted.get(i).fgMs;
+            }
+            if (restMah > 0.0) {
+                String lbl = I18n.t("Autres (", "Other (") + restCount + ")";
+                kept.add(new AppItem(lbl, "other", restMah, restFg, 0));
+            }
+        }
+
+        int n = kept.size();
+        int[] pcts = new int[n];
+        double[] rems = new double[n];
+        int sumFloor = 0;
+        for (int i = 0; i < n; i++) {
+            double exact = (kept.get(i).mah * 100.0) / total;
+            int fl = (int) Math.floor(exact);
+            pcts[i] = fl;
+            rems[i] = exact - fl;
+            sumFloor += fl;
+        }
+        int remToDist = 100 - sumFloor;
+        boolean[] used = new boolean[n];
+        for (int k = 0; k < remToDist && k < n; k++) {
+            int best = -1;
+            double bestR = -1.0;
+            for (int i = 0; i < n; i++) {
+                if (!used[i] && rems[i] > bestR) {
+                    bestR = rems[i];
+                    best = i;
+                }
+            }
+            if (best >= 0) {
+                pcts[best]++;
+                used[best] = true;
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            AppItem a = kept.get(i);
+            out.add(new AppItem(a.name, a.pkgOrUid, a.mah, a.fgMs, pcts[i]));
+        }
+        return out;
     }
 
     private static void parseUidComponentTokens(String line, String uidKey, Map<String, Double>[] compUidMaps) {
@@ -380,23 +448,21 @@ public final class ConsumptionAnalyzer {
             double avgActiveMa = avgActiveMw / 3.9;
 
             PackageManager pm = appCtx.getPackageManager();
-            int limit = Math.min(10, sorted.size());
-            for (int i = 0; i < limit; i++) {
-                Map.Entry<String, Long> e = sorted.get(i);
+            List<AppItem> rawUsage = new ArrayList<>(sorted.size());
+            for (Map.Entry<String, Long> e : sorted) {
                 String pkg = e.getKey();
                 long fgMs = e.getValue();
                 double hours = fgMs / 3_600_000.0;
                 double estMah = hours * avgActiveMa;
-                int pct = Math.max(1, (int) Math.round((fgMs * 100.0) / totalFg));
+                if (estMah <= 0.001) continue;
                 String label = resolvePackageName(pm, pkg);
-                AppItem item = new AppItem(label, pkg, estMah, fgMs, pct);
-                r.apps.add(item);
-                if (i < 5) {
-                    r.appsByComponent[0].add(item); // Screen (foreground time)
-                    r.appsByComponent[1].add(item); // CPU (active foreground)
-                }
+                rawUsage.add(new AppItem(label, pkg, estMah, fgMs, 0));
                 r.totalDrainMah += estMah;
             }
+            r.apps.addAll(normalizeAndCap(rawUsage, 8));
+            List<AppItem> top5 = normalizeAndCap(rawUsage, 5);
+            r.appsByComponent[0].addAll(top5); // Screen (foreground time)
+            r.appsByComponent[1].addAll(top5); // CPU (active foreground)
         } catch (Throwable ignored) {}
         return r;
     }

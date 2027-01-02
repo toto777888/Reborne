@@ -667,21 +667,38 @@ render_tab1:
     mov     w5, #0
     bl      ui_text
 
-    // Value right-aligned: "X.X mAh • XX%"
+    // Value right-aligned: "<0.01 mAh • XX%" / "0.04 mAh • XX%" / "14.7 mAh • XX%" (from centi-mAh)
     ldr     w11, [sp, #248]
     add     w11, w11, w25
     lsl     w12, w11, #1
     adrp    x13, g_c_vals
     add     x13, x13, :lo12:g_c_vals
-    ldr     w14, [x13, w12, uxtw #2]    // deciMah
+    ldr     w14, [x13, w12, uxtw #2]    // centiMah
     add     w12, w12, #1
     ldr     w15, [x13, w12, uxtw #2]    // pct
     fmov    s21, w15
     mov     x0, sp
+    cbnz    w14, .Lt1_cd_v_nz
+    adr     x1, .Ls1_lt_001
+    bl      fmt_str
+    b       .Lt1_cd_v_pct
+.Lt1_cd_v_nz:
+    cmp     w14, #100
+    bge     .Lt1_cd_v_d1
     sxtw    x1, w14
-    mov     w2, #1
+    mov     w2, #2                      // 2 decimals: "0.04"
     mov     w3, #0
     bl      fmt_dec
+    b       .Lt1_cd_v_pct
+.Lt1_cd_v_d1:
+    add     w14, w14, #5
+    mov     w9, #10
+    sdiv    w14, w14, w9                // deciMah
+    sxtw    x1, w14
+    mov     w2, #1                      // 1 decimal: "14.7"
+    mov     w3, #0
+    bl      fmt_dec
+.Lt1_cd_v_pct:
     adr     x1, .Ls1_mah_dot
     bl      fmt_str
     fmov    w1, s21
@@ -3037,6 +3054,7 @@ render_settings_modal:
 .Ls1_top_apps:  .asciz "TOP APPLICATIONS", "TOP APPS"
 .Ls1_sp_mah:    .asciz " mAh"
 .Ls1_mah_dot:   .asciz " mAh • "
+.Ls1_lt_001:    .asciz "<0.01"
 .Ls1_det_pfx:   .asciz "Applis : ", "Apps: "
 .Ls1_comp_empty:.asciz "Aucune appli enregistrée sur ce composant", "No app usage recorded for this component"
 

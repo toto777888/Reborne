@@ -2638,16 +2638,14 @@ public final class PowerCollector {
             curHz = snap.gpuCurMhz;
         }
         if (snap.gpuLoadPct < 0 && curHz > 0 && maxHz > minHz && minHz > 0) {
-            int inst = (int) Math.max(0L, Math.min(100L, ((curHz - minHz) * 100L) / (maxHz - minHz)));
-            int sm = (prevGpuLoadEma >= 0) ? ((prevGpuLoadEma * 2 + inst + 1) / 3) : inst;
-            prevGpuLoadEma = sm;
-            snap.gpuLoadPct = sm;
+            int inst = (int) Math.max(0L, Math.min(100L, ((curHz - minHz) * 100L + (maxHz - minHz) / 2L) / (maxHz - minHz)));
+            prevGpuLoadEma = inst;
+            snap.gpuLoadPct = inst;
             snap.gpuLoadEstimated = true;
         } else if (snap.gpuLoadPct < 0 && curHz > 0 && maxHz > 0) {
-            int inst = (int) Math.max(0L, Math.min(100L, (curHz * 100L) / maxHz));
-            int sm = (prevGpuLoadEma >= 0) ? ((prevGpuLoadEma * 2 + inst + 1) / 3) : inst;
-            prevGpuLoadEma = sm;
-            snap.gpuLoadPct = sm;
+            int inst = (int) Math.max(0L, Math.min(100L, (curHz * 100L + maxHz / 2L) / maxHz));
+            prevGpuLoadEma = inst;
+            snap.gpuLoadPct = inst;
             snap.gpuLoadEstimated = true;
         }
     }

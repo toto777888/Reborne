@@ -534,9 +534,8 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         }
         for (int i = 0; i < cCnt; i++) {
             ConsumptionAnalyzer.AppItem a = compApps.get(i);
-            int dm = (int) Math.round(a.mah * 10.0);
-            if (dm == 0 && a.mah > 0.001) dm = 1;
-            vals[(sCnt + aCnt + i) * 2] = dm;
+            int cm = (int) Math.round(a.mah * 100.0); // centi-mAh for sub-0.1 mAh accuracy!
+            vals[(sCnt + aCnt + i) * 2] = cm;
             vals[(sCnt + aCnt + i) * 2 + 1] = a.pct;
             sb.append(a.name).append('\0');
         }
