@@ -135,9 +135,6 @@ public final class PowerCollector {
     private long lastPipeThermMs = 0L;
     private final Map<String, String> cachedPipeTherm = new HashMap<>();
     private final Map<Long, Long> prevGpuTransMs = new HashMap<>();
-    private int prevGpuLoadEma = -1;
-    private int cachedGpuMinMhz = 0;
-    private int cachedGpuMaxMhz = 0;
 
     // Cached hardware discovery
     private final List<TelemetrySnapshot.ChipInfo> cachedChips = new ArrayList<>();
@@ -1779,16 +1776,6 @@ public final class PowerCollector {
                 String v = line.substring(10).trim();
                 if ("pump".equals(v)) qcomHasPump = true;
                 else if ("wls".equals(v)) qcomHasWls = true;
-            } else if (line.startsWith("@GPU_RANGE:")) {
-                String[] gp = line.substring(11).split("\\|", -1);
-                if (gp.length >= 2) {
-                    int mn = (int) parseLong(gp[0], 0);
-                    int mx = (int) parseLong(gp[1], 0);
-                    if (mn > 0 && mx > mn) {
-                        cachedGpuMinMhz = mn;
-                        cachedGpuMaxMhz = mx;
-                    }
-                }
             } else if (line.startsWith("@BL_NAME:")) {
                 String[] bp = line.substring(9).split("\\|", -1);
                 if (bp.length >= 1) blName = bp[0].trim();
@@ -2614,40 +2601,12 @@ public final class PowerCollector {
                     // Reflect the real time-averaged clock during the tick so MHz matches load smoothly!
                     int avgMhz = toGpuMhz(avgK * 1000L);
                     if (avgMhz > 0) snap.gpuCurMhz = avgMhz;
-                    prevGpuLoadEma = dutyPct;
                     return;
                 }
             }
         }
-        // Fallback: instantaneous min..max normalized scaling with EMA smoothing (including Pixel PowerStats GPU-DVFS range!)
-        String gr = extra.get("GPU_RANGE");
-        if (gr != null && !gr.isEmpty() && cachedGpuMaxMhz <= 0) {
-            String[] gp = gr.split("\\|", -1);
-            if (gp.length >= 2) {
-                int mn = (int) parseLong(gp[0], 0);
-                int mx = (int) parseLong(gp[1], 0);
-                if (mn > 0 && mx > mn) {
-                    cachedGpuMinMhz = mn;
-                    cachedGpuMaxMhz = mx;
-                }
-            }
-        }
-        if (snap.gpuLoadPct < 0 && maxHz <= 0 && cachedGpuMaxMhz > cachedGpuMinMhz && cachedGpuMinMhz > 0 && snap.gpuCurMhz > 0) {
-            minHz = cachedGpuMinMhz;
-            maxHz = cachedGpuMaxMhz;
-            curHz = snap.gpuCurMhz;
-        }
-        if (snap.gpuLoadPct < 0 && curHz > 0 && maxHz > minHz && minHz > 0) {
-            int inst = (int) Math.max(0L, Math.min(100L, ((curHz - minHz) * 100L + (maxHz - minHz) / 2L) / (maxHz - minHz)));
-            prevGpuLoadEma = inst;
-            snap.gpuLoadPct = inst;
-            snap.gpuLoadEstimated = true;
-        } else if (snap.gpuLoadPct < 0 && curHz > 0 && maxHz > 0) {
-            int inst = (int) Math.max(0L, Math.min(100L, (curHz * 100L + maxHz / 2L) / maxHz));
-            prevGpuLoadEma = inst;
-            snap.gpuLoadPct = inst;
-            snap.gpuLoadEstimated = true;
-        }
+        // When no hardware busy counter or trans_stat residency is readable (e.g. Mali cur_freq parked at 251 MHz on idle Pixel Tensor),
+        // do NOT fabricate a misleading % from the static DVFS clock step — display the real MHz cleanly instead!
     }
 
     private static int toGpuMhz(long raw) {

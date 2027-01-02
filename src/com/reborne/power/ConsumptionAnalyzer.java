@@ -186,7 +186,8 @@ public final class ConsumptionAnalyzer {
                     if (sp > 8) {
                         String pkg = line.substring(8, sp).trim();
                         int uid = parseAndroidUid(line.substring(sp + 5).trim());
-                        if (uid > 0 && !uidToPkg.containsKey(uid)) uidToPkg.put(uid, pkg);
+                        // NEVER map shared system UIDs (< 10000) to an arbitrary first package (e.g. uid:1000 -> com.android.keychain!)
+                        if (uid >= 10000 && !uidToPkg.containsKey(uid)) uidToPkg.put(uid, pkg);
                     }
                 }
                 continue;
@@ -475,7 +476,8 @@ public final class ConsumptionAnalyzer {
         if (uid == 1010) return I18n.t("Wi-Fi Système", "Wi-Fi System");
         if (uid == 1002) return I18n.t("Bluetooth Système", "Bluetooth System");
         if (uid == 1027) return I18n.t("Service NFC", "NFC Service");
-        if (uid > 0 && pm != null) {
+        if (uid == 2000) return "Shell (ADB)";
+        if (uid >= 10000 && pm != null) {
             try {
                 String[] pkgs = pm.getPackagesForUid(uid);
                 if (pkgs != null && pkgs.length > 0) {
