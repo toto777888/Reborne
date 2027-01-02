@@ -60,6 +60,13 @@ public final class ConsumptionAnalyzer {
         public double totalDrainMah;
         public final List<SubItem> subsystems = new ArrayList<>();
         public final List<AppItem> apps = new ArrayList<>();
+        // Per-component top apps matching Tab 1's 8 live components:
+        // 0=Screen, 1=CPU, 2=Modem, 3=Wi-Fi, 4=Bluetooth, 5=NFC, 6=GPS/Sensors, 7=GPU/SoC/Other
+        @SuppressWarnings("unchecked")
+        public final List<AppItem>[] appsByComponent = new List[8];
+        {
+            for (int i = 0; i < 8; i++) appsByComponent[i] = new ArrayList<>();
+        }
     }
 
     private final Context appCtx;
@@ -153,10 +160,14 @@ public final class ConsumptionAnalyzer {
         r.sourceLabel = srcLabel;
         Map<String, Double> subMap = new HashMap<>();
         Map<String, Double> uidMap = new HashMap<>();
+        @SuppressWarnings("unchecked")
+        Map<String, Double>[] compUidMaps = new Map[8];
+        for (int i = 0; i < 8; i++) compUidMaps[i] = new HashMap<>();
         Map<Integer, String> uidToPkg = new HashMap<>();
 
         boolean inBstats = false;
         boolean inGlobal = false;
+        String currentUidKey = null;
         double totalCpuSec = 0.0;
         int start = 0;
         int len = raw.length();
@@ -196,6 +207,7 @@ public final class ConsumptionAnalyzer {
             }
             if ("Global".equals(tr)) {
                 inGlobal = true;
+                currentUidKey = null;
                 continue;
             }
             if (tr.startsWith("(on battery") || tr.startsWith("(not on battery")) {
@@ -207,11 +219,21 @@ public final class ConsumptionAnalyzer {
                 int colon = tr.indexOf(':');
                 if (colon > 4) {
                     String uidKey = tr.substring(4, colon).trim();
+                    currentUidKey = uidKey;
                     String rest = tr.substring(colon + 1).trim();
                     String firstTok = rest.split("\\s+")[0];
                     double mah = parseDouble(firstTok, 0);
-                    if (mah >= 0.5) uidMap.put(uidKey, mah);
+                    if (mah >= 0.05) uidMap.put(uidKey, mah);
+                    // Legacy Android 8-13 format: "UID u0a250: 12.4 ( cpu=8.1 wifi=2.3 radio=2.0 )"
+                    int lp = rest.indexOf('(');
+                    int rp = rest.lastIndexOf(')');
+                    if (lp >= 0 && rp > lp) {
+                        parseUidComponentTokens(rest.substring(lp + 1, rp), uidKey, compUidMaps);
+                    }
                 }
+            } else if (currentUidKey != null && line.startsWith("      ") && tr.contains("=")) {
+                // Modern Android 14-17 format: "      wifi=0.0155 wifi:bg=0.00275 GPU=0.217"
+                parseUidComponentTokens(tr, currentUidKey, compUidMaps);
             } else if (inGlobal && line.startsWith("    ") && !line.startsWith("        ")) {
                 int colon = tr.indexOf(':');
                 if (colon > 0) {
@@ -257,13 +279,69 @@ public final class ConsumptionAnalyzer {
             Map.Entry<String, Double> e = uidList.get(i);
             String uidStr = e.getKey();
             double mah = e.getValue();
+            if (mah < 0.1 && r.apps.size() >= 3) break;
             int pct = Math.max(1, (int) Math.round((mah * 100.0) / denom));
             int uidNum = parseAndroidUid(uidStr);
             String pkg = uidToPkg.get(uidNum);
             String appName = pkg != null ? resolvePackageName(pm, pkg) : resolveUidName(pm, uidStr);
             r.apps.add(new AppItem(appName, pkg != null ? pkg : ("UID " + uidStr), mah, 0L, pct));
         }
+
+        // Build per-component top-5 app lists (0=Screen, 1=CPU, 2=Modem, 3=Wi-Fi, 4=BT, 5=NFC, 6=GPS, 7=GPU/SoC)
+        for (int c = 0; c < 8; c++) {
+            List<Map.Entry<String, Double>> cl = new ArrayList<>(compUidMaps[c].entrySet());
+            Collections.sort(cl, (a, b) -> Double.compare(b.getValue(), a.getValue()));
+            double cTot = 0.0;
+            for (Map.Entry<String, Double> e : cl) cTot += e.getValue();
+            int cLim = Math.min(5, cl.size());
+            for (int i = 0; i < cLim; i++) {
+                Map.Entry<String, Double> e = cl.get(i);
+                String uidStr = e.getKey();
+                double mah = e.getValue();
+                int pct = cTot > 0.0 ? Math.max(1, (int) Math.round((mah * 100.0) / cTot)) : 0;
+                int uidNum = parseAndroidUid(uidStr);
+                String pkg = uidToPkg.get(uidNum);
+                String appName = pkg != null ? resolvePackageName(pm, pkg) : resolveUidName(pm, uidStr);
+                r.appsByComponent[c].add(new AppItem(appName, pkg != null ? pkg : ("UID " + uidStr), mah, 0L, pct));
+            }
+        }
+        // If Android 16/17 ODPM omits per-UID cpu=, fall back to top active apps for CPU (component 1)
+        if (r.appsByComponent[1].isEmpty() && !r.apps.isEmpty()) {
+            int cLim = Math.min(5, r.apps.size());
+            for (int i = 0; i < cLim; i++) r.appsByComponent[1].add(r.apps.get(i));
+        }
         return r;
+    }
+
+    private static void parseUidComponentTokens(String line, String uidKey, Map<String, Double>[] compUidMaps) {
+        String[] toks = line.trim().split("\\s+");
+        for (String tok : toks) {
+            int eq = tok.indexOf('=');
+            if (eq <= 0) continue;
+            String k = tok.substring(0, eq).trim().toLowerCase(Locale.US);
+            // Ignore scoped sub-breakdowns like wifi:bg=, wifi:cached=, gpu:fg= to avoid double-counting!
+            if (k.contains(":")) continue;
+            double v = parseDouble(tok.substring(eq + 1).trim(), 0.0);
+            if (v <= 0.00001) continue;
+            int idx = mapKeyToComponentIndex(k);
+            if (idx >= 0) {
+                Double prev = compUidMaps[idx].get(uidKey);
+                compUidMaps[idx].put(uidKey, (prev != null ? prev : 0.0) + v);
+            }
+        }
+    }
+
+    private static int mapKeyToComponentIndex(String k) {
+        if ("screen".equals(k)) return 0;
+        if ("cpu".equals(k) || "wake".equals(k) || "wakelock".equals(k) || "system_services".equals(k)) return 1;
+        if (k.contains("radio") || "cell".equals(k) || "phone".equals(k)) return 2;
+        if (k.contains("wifi")) return 3;
+        if ("bt".equals(k) || k.contains("bluetooth")) return 4;
+        if ("nfc".equals(k)) return 5;
+        if (k.contains("gnss") || k.contains("gps") || k.contains("sensor")) return 6;
+        if ("gpu".equals(k) || "tpu".equals(k) || "audio".equals(k) || "video".equals(k)
+                || "camera".equals(k) || "flashlight".equals(k) || "memory".equals(k)) return 7;
+        return -1;
     }
 
     private Report fetchViaUsageStats() {
@@ -311,7 +389,12 @@ public final class ConsumptionAnalyzer {
                 double estMah = hours * avgActiveMa;
                 int pct = Math.max(1, (int) Math.round((fgMs * 100.0) / totalFg));
                 String label = resolvePackageName(pm, pkg);
-                r.apps.add(new AppItem(label, pkg, estMah, fgMs, pct));
+                AppItem item = new AppItem(label, pkg, estMah, fgMs, pct);
+                r.apps.add(item);
+                if (i < 5) {
+                    r.appsByComponent[0].add(item); // Screen (foreground time)
+                    r.appsByComponent[1].add(item); // CPU (active foreground)
+                }
                 r.totalDrainMah += estMah;
             }
         } catch (Throwable ignored) {}

@@ -68,6 +68,7 @@ public final class AdbServer {
     private static long cachedPsyScanMs = 0L;
     private static volatile String cachedDiscover = null;
     private static volatile String cachedThermalBlock = "";
+    private static volatile String cachedGpuRange = null;
     private static long lastThermalPollMs = 0L;
     private static volatile boolean thermalPollInFlight = false;
 
@@ -383,6 +384,7 @@ public final class AdbServer {
                 "[ -d \"$p\" ]||continue;echo \"@PD_REV:$(cat \"$p/revision\" 2>/dev/null)\";" +
                 "for k in \"$p\"/source-capabilities/* \"$p\"/sink-capabilities/*;do " +
                 "[ -d \"$k\" ]||continue;echo \"@PD_CAP:${k##*/}|$(cat \"$k/voltage\" 2>/dev/null)|$(cat \"$k/maximum_current\" \"$k/operational_current\" 2>/dev/null|head -n1)\";done;done;" +
+                "dumpsys powerstats 2>/dev/null|awk '/PowerEntityName: GPU-DVFS/{g=1;next}g&&/PowerEntityId:/{g=0}g&&/StateName:/{v=$NF;gsub(/[^0-9]/,\"\",v);f=v+0;if(f>0){if(!mn||f<mn)mn=f;if(f>mx)mx=f}}END{if(mn>0&&mx>mn)print \"@GPU_RANGE:\"mn\"|\"mx}';" +
                 "echo \"@SOC:$(getprop ro.soc.manufacturer 2>/dev/null) $(getprop ro.soc.model 2>/dev/null) $(getprop ro.board.platform 2>/dev/null)\"";
     }
 
@@ -478,12 +480,22 @@ public final class AdbServer {
                 File mDir = maliCur.getParentFile();
                 String u = readFirstLineLocked(new File(mDir, "utilization"));
                 if (u.isEmpty()) u = readFirstLineLocked(new File(mDir, "gpu_busy_percentage"));
+                if (u.isEmpty()) u = readFirstLineLocked(new File(mDir, "load"));
+                if (u.isEmpty()) u = readFirstLineLocked(new File(mDir, "busy"));
                 String mn = readFirstLineLocked(new File(mDir, "min_freq"));
                 if (mn.isEmpty()) mn = readFirstLineLocked(new File(mDir, "hint_min_freq"));
+                String mx = readFirstLineLocked(new File(mDir, "max_freq"));
+                if (mx.isEmpty() && cachedGpuRange == null) {
+                    String gr = execShell("dumpsys powerstats 2>/dev/null|awk '/PowerEntityName: GPU-DVFS/{g=1;next}g&&/PowerEntityId:/{g=0}g&&/StateName:/{v=$NF;gsub(/[^0-9]/,\"\",v);f=v+0;if(f>0){if(!mn||f<mn)mn=f;if(f>mx)mx=f}}END{if(mn>0&&mx>mn)print mn\"|\"mx}'").trim();
+                    cachedGpuRange = gr;
+                }
                 sharedSb.append("@GPU_H:")
                         .append(readFirstLineLocked(maliCur)).append('|')
-                        .append(readFirstLineLocked(new File(mDir, "max_freq"))).append('|')
+                        .append(mx).append('|')
                         .append(u).append('|').append(mn).append('\n');
+                if (cachedGpuRange != null && !cachedGpuRange.isEmpty()) {
+                    sharedSb.append("@GPU_RANGE:").append(cachedGpuRange).append('\n');
+                }
                 appendGpuTransStatLocked(new File(mDir, "trans_stat"));
             } else if (exyGpu.canRead()) {
                 sharedSb.append("@GPU_H:")
@@ -600,7 +612,7 @@ public final class AdbServer {
     static String bstatsCmd() {
         return "pm list packages -U 2>/dev/null;echo __BSTATS__;dumpsys batterystats --charged|awk '" +
             "/Estimated power use/{p=1}/All kernel wake|All partial wake|Per-PID/{p=0}" +
-            "p&&/Capacity:|Global|^ {4,6}[a-zA-Z_]+:|UID |Uid |\\(on battery|\\(not on battery/{print}" +
+            "p&&/Capacity:|Global|^ {4,6}[a-zA-Z_]+:|UID |Uid |^ {6}[a-zA-Z_]+=.|\\(on battery|\\(not on battery/{print}" +
             "/Total cpu time:/{for(i=1;i<=NF;i++){t=$i;sub(/^[us]=/,\"\",t);" +
             "if(t~/^[0-9]+d$/)s+=substr(t,1,length(t)-1)*86400;else if(t~/^[0-9]+h$/)s+=substr(t,1,length(t)-1)*3600;" +
             "else if(t~/^[0-9]+m$/)s+=substr(t,1,length(t)-1)*60;else if(t~/^[0-9]+s$/)s+=substr(t,1,length(t)-1);" +

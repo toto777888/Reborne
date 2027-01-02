@@ -77,7 +77,7 @@ public final class PowerCollector {
             "pca946,bq259,sc855,sc856,sc857,ln800,nu210,rt975,upm672,div2,cp_master,cp_slave,charge_pump,charger_pump,s2asl,vooc";
 
     private static final String CHIP_CSV =
-            "max77759tcpc|Maxim MAX77759 TCPC\nmax77759chrg|Maxim MAX77759 Charger\nmax77759|Maxim MAX77759 PMIC\n" +
+            "max77759tcpc|Maxim MAX77759 TCPC\nmax77759chrg|Maxim MAX77759 Buck-Boost\nmax77759|Maxim MAX77759 Buck-Boost\n" +
             "max77729|Maxim MAX77729 PMIC\nmax77705|Maxim MAX77705 PMIC\npca9468|NXP PCA9468 (Direct PPS)\n" +
             "google,cpm|Google CPM (Charging Power Mgr)\nbq25980|TI BQ25980 (Charge Pump)\nbq25890|TI BQ25890 Charger\n" +
             "sc8551|Southchip SC8551 (2:1)\nln8000|Lion Semi LN8000 (2:1)\nmt6360|MediaTek MT6360 PMIC\n" +
@@ -136,6 +136,8 @@ public final class PowerCollector {
     private final Map<String, String> cachedPipeTherm = new HashMap<>();
     private final Map<Long, Long> prevGpuTransMs = new HashMap<>();
     private int prevGpuLoadEma = -1;
+    private int cachedGpuMinMhz = 0;
+    private int cachedGpuMaxMhz = 0;
 
     // Cached hardware discovery
     private final List<TelemetrySnapshot.ChipInfo> cachedChips = new ArrayList<>();
@@ -1777,6 +1779,16 @@ public final class PowerCollector {
                 String v = line.substring(10).trim();
                 if ("pump".equals(v)) qcomHasPump = true;
                 else if ("wls".equals(v)) qcomHasWls = true;
+            } else if (line.startsWith("@GPU_RANGE:")) {
+                String[] gp = line.substring(11).split("\\|", -1);
+                if (gp.length >= 2) {
+                    int mn = (int) parseLong(gp[0], 0);
+                    int mx = (int) parseLong(gp[1], 0);
+                    if (mn > 0 && mx > mn) {
+                        cachedGpuMinMhz = mn;
+                        cachedGpuMaxMhz = mx;
+                    }
+                }
             } else if (line.startsWith("@BL_NAME:")) {
                 String[] bp = line.substring(9).split("\\|", -1);
                 if (bp.length >= 1) blName = bp[0].trim();
@@ -2607,7 +2619,24 @@ public final class PowerCollector {
                 }
             }
         }
-        // Fallback: instantaneous min..max normalized scaling with EMA smoothing (only when BOTH min & max are known!)
+        // Fallback: instantaneous min..max normalized scaling with EMA smoothing (including Pixel PowerStats GPU-DVFS range!)
+        String gr = extra.get("GPU_RANGE");
+        if (gr != null && !gr.isEmpty() && cachedGpuMaxMhz <= 0) {
+            String[] gp = gr.split("\\|", -1);
+            if (gp.length >= 2) {
+                int mn = (int) parseLong(gp[0], 0);
+                int mx = (int) parseLong(gp[1], 0);
+                if (mn > 0 && mx > mn) {
+                    cachedGpuMinMhz = mn;
+                    cachedGpuMaxMhz = mx;
+                }
+            }
+        }
+        if (snap.gpuLoadPct < 0 && maxHz <= 0 && cachedGpuMaxMhz > cachedGpuMinMhz && cachedGpuMinMhz > 0 && snap.gpuCurMhz > 0) {
+            minHz = cachedGpuMinMhz;
+            maxHz = cachedGpuMaxMhz;
+            curHz = snap.gpuCurMhz;
+        }
         if (snap.gpuLoadPct < 0 && curHz > 0 && maxHz > minHz && minHz > 0) {
             int inst = (int) Math.max(0L, Math.min(100L, ((curHz - minHz) * 100L) / (maxHz - minHz)));
             int sm = (prevGpuLoadEma >= 0) ? ((prevGpuLoadEma * 2 + inst + 1) / 3) : inst;

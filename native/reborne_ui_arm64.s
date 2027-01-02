@@ -1103,7 +1103,13 @@ Java_com_reborne_power_NativeCore_nativeUiUpdateConso:
     adrp    x9, g_c_acnt
     str     w5, [x9, :lo12:g_c_acnt]
 
+    lsr     w9, w2, #12
+    and     w9, w9, #15
+    cmp     w9, #5
+    mov     w10, #5
+    csel    w9, w10, w9, gt
     add     w22, w4, w5
+    add     w22, w22, w9
     lsl     w22, w22, #1
     cbz     x20, .Luc_lbl
     cbz     w22, .Luc_lbl
@@ -1126,7 +1132,7 @@ Java_com_reborne_power_NativeCore_nativeUiUpdateConso:
     blr     x9
     cmp     w0, #1
     blt     .Luc_ret
-    mov     w10, #1022
+    mov     w10, #1534
     cmp     w0, w10
     csel    w22, w10, w0, gt
 
@@ -1143,7 +1149,7 @@ Java_com_reborne_power_NativeCore_nativeUiUpdateConso:
     adrp    x4, g_c_lbl
     add     x4, x4, :lo12:g_c_lbl
     strb    wzr, [x4, x22]
-    strb    wzr, [x4, #1023]
+    strb    wzr, [x4, #1535]
 
     adrp    x5, g_c_loff
     add     x5, x5, :lo12:g_c_loff
@@ -1157,13 +1163,13 @@ Java_com_reborne_power_NativeCore_nativeUiUpdateConso:
     add     w6, w6, #1
     cbnz    w9, .Luc_idx
     add     w7, w7, #1
-    cmp     w7, #20
+    cmp     w7, #28
     bge     .Luc_ret
     str     w6, [x5, w7, uxtw #2]
     b       .Luc_idx
 .Luc_fill:
     add     w7, w7, #1
-    cmp     w7, #20
+    cmp     w7, #28
     bge     .Luc_ret
     str     w22, [x5, w7, uxtw #2]
     b       .Luc_fill
@@ -7347,7 +7353,7 @@ fmt_main_pmic_eta:
 .Ls_ri_dot:     .asciz " • Ri "
 .Ls_mohm:       .asciz "mΩ"
 .Ls_sp_mohm:    .asciz " mΩ"
-.Ls_pmic_buck:  .asciz "PMIC BUCK (DC-DC)"
+.Ls_pmic_buck:  .asciz "PMIC BUCK-BOOST"
 .Ls_eta_sp:     .asciz "η "
 .Ls_degc:       .asciz "°C"
 .Ls_degc_dot:   .asciz "°C • "
@@ -7518,8 +7524,8 @@ g_c_flags:      .skip 4
 g_c_total:      .skip 4
 g_c_scnt:       .skip 4
 g_c_acnt:       .skip 4
-g_c_vals:       .skip 128
-g_c_loff:       .skip 80
-g_c_lbl:        .skip 1024
+g_c_vals:       .skip 192
+g_c_loff:       .skip 112
+g_c_lbl:        .skip 1536
 
 .section .note.GNU-stack,"",%progbits

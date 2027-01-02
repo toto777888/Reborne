@@ -51,8 +51,10 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
     private volatile boolean active, surfaceReady, pendingElevReset, hasFlow;
     private volatile boolean vsyncScheduled, vsyncDirty, flinging, renderBusy;
     private volatile int pollGen, activeTab, histRangeIdx, histMode, topInsetPx, botInsetPx;
-    private boolean amoled, flowDetailed, flowFullHw, showSettings, pendingOverlay;
+    private boolean amoled, flowDetailed, flowFullHw, alertNotif, showSettings, pendingOverlay;
     private int overlayAlpha = 90, langMode = I18n.LANG_AUTO;
+    private int selectedCompIdx = -1;
+    private volatile ConsumptionAnalyzer.Report lastConsoReport;
     private long cachedPollMs = 1000L, lastWidgetMs, lastHistMs, lastAnimMs;
     private int phaseMilli = 0;
     private String appVersion = "1.0.0";
@@ -68,6 +70,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         amoled = RebornePrefs.isAmoled(this);
         flowDetailed = RebornePrefs.isFlowDetailed(this);
         flowFullHw = RebornePrefs.isFlowFullHw(this);
+        alertNotif = RebornePrefs.isAlertNotifEnabled(this);
         langMode = RebornePrefs.getLangMode(this);
         I18n.sync(this);
         overlayAlpha = RebornePrefs.getOverlayAlpha(this);
@@ -147,7 +150,8 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 | (activeTab == 1 ? 256 : 0)
                 | (flowFullHw ? 512 : 0)
                 | (I18n.isEn() ? 1024 : 0)
-                | ((langMode & 3) << 11);
+                | ((langMode & 3) << 11)
+                | (alertNotif ? 8192 : 0);
         NativeCore.nativeUiSetPrefs(flags, overlayAlpha, (int) cachedPollMs);
     }
 
@@ -370,6 +374,35 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
                 }
                 if (activeTab == 1) refreshConsoAsync(true);
                 break;
+            case 33:
+                alertNotif = !alertNotif;
+                RebornePrefs.setAlertNotifEnabled(this, alertNotif);
+                if (alertNotif && Build.VERSION.SDK_INT >= 33
+                        && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 702);
+                }
+                if (!alertNotif) MonitorService.cancelAlertNotification(this);
+                else if (lastSnap != null) MonitorService.syncAlertNotification(this, lastSnap);
+                pushPrefs();
+                requestRender();
+                break;
+            case 40: case 41: case 42: case 43: case 44: case 45: case 46: case 47:
+                int cIdx = act - 40;
+                selectedCompIdx = (selectedCompIdx == cIdx) ? -1 : cIdx;
+                if (lastConsoReport != null) {
+                    pushConsoToNative(lastConsoReport);
+                    requestRender();
+                } else {
+                    refreshConsoAsync(false);
+                }
+                break;
+            case 48:
+                selectedCompIdx = -1;
+                if (lastConsoReport != null) {
+                    pushConsoToNative(lastConsoReport);
+                    requestRender();
+                }
+                break;
             case 27:
                 flinging = false;
                 showSettings = !showSettings;
@@ -440,6 +473,7 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         lastSnap = s;
         pushTelemetry(s);
         pushPrefs();
+        MonitorService.syncAlertNotification(this, s);
 
         long now = System.currentTimeMillis();
         if (now - lastWidgetMs >= 5000L) {
@@ -472,35 +506,54 @@ public final class MainActivity extends Activity implements ShizukuBridge.Listen
         });
     }
 
+    private void pushConsoToNative(ConsumptionAnalyzer.Report r) {
+        if (r == null) return;
+        int sCnt = Math.min(8, r.subsystems.size());
+        int aCnt = Math.min(8, r.apps.size());
+        int sel = (selectedCompIdx >= 0 && selectedCompIdx < 8) ? selectedCompIdx : -1;
+        List<ConsumptionAnalyzer.AppItem> compApps = (sel >= 0 && r.appsByComponent[sel] != null)
+                ? r.appsByComponent[sel] : null;
+        int cCnt = compApps != null ? Math.min(5, compApps.size()) : 0;
+        int[] vals = new int[(sCnt + aCnt + cCnt) * 2];
+        StringBuilder sb = new StringBuilder(768);
+        String src = r.fromBatteryStats ? ("BatteryStats (" + r.sourceLabel + ") • " + Math.round(r.totalDrainMah) + " mAh")
+                : (r.needsUsagePermission ? I18n.t("Autorisez l'accès utilisation pour voir vos applis", "Grant Usage Access to view per-app drain")
+                : ("UsageStats 24h • ~" + Math.round(r.totalDrainMah) + " mAh"));
+        sb.append(src).append('\0');
+        for (int i = 0; i < sCnt; i++) {
+            ConsumptionAnalyzer.SubItem it = r.subsystems.get(i);
+            vals[i * 2] = (int) Math.round(it.mah * 10.0);
+            vals[i * 2 + 1] = it.color;
+            sb.append(it.label).append('\0');
+        }
+        for (int i = 0; i < aCnt; i++) {
+            ConsumptionAnalyzer.AppItem a = r.apps.get(i);
+            vals[(sCnt + i) * 2] = (int) Math.round(a.mah * 10.0);
+            vals[(sCnt + i) * 2 + 1] = a.pct;
+            sb.append(a.name).append('\0');
+        }
+        for (int i = 0; i < cCnt; i++) {
+            ConsumptionAnalyzer.AppItem a = compApps.get(i);
+            int dm = (int) Math.round(a.mah * 10.0);
+            if (dm == 0 && a.mah > 0.001) dm = 1;
+            vals[(sCnt + aCnt + i) * 2] = dm;
+            vals[(sCnt + aCnt + i) * 2 + 1] = a.pct;
+            sb.append(a.name).append('\0');
+        }
+        int fl = (r.fromBatteryStats ? 1 : 0) | (r.needsUsagePermission ? 2 : 0)
+                | ((sel + 1) << 8) | ((cCnt & 15) << 12);
+        NativeCore.nativeUiUpdateConso(fl, (int) Math.round(r.totalDrainMah * 10.0), sCnt, aCnt,
+                vals, sb.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
     private void refreshConsoAsync(final boolean force) {
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 initCollectors();
                 ConsumptionAnalyzer.Report r = consoAnalyzer.fetch(force);
                 if (r == null) return;
-                int sCnt = Math.min(8, r.subsystems.size());
-                int aCnt = Math.min(8, r.apps.size());
-                int[] vals = new int[(sCnt + aCnt) * 2];
-                StringBuilder sb = new StringBuilder(512);
-                String src = r.fromBatteryStats ? ("BatteryStats (" + r.sourceLabel + ") • " + Math.round(r.totalDrainMah) + " mAh")
-                        : (r.needsUsagePermission ? I18n.t("Autorisez l'accès utilisation pour voir vos applis", "Grant Usage Access to view per-app drain")
-                        : ("UsageStats 24h • ~" + Math.round(r.totalDrainMah) + " mAh"));
-                sb.append(src).append('\0');
-                for (int i = 0; i < sCnt; i++) {
-                    ConsumptionAnalyzer.SubItem it = r.subsystems.get(i);
-                    vals[i * 2] = (int) Math.round(it.mah * 10.0);
-                    vals[i * 2 + 1] = it.color;
-                    sb.append(it.label).append('\0');
-                }
-                for (int i = 0; i < aCnt; i++) {
-                    ConsumptionAnalyzer.AppItem a = r.apps.get(i);
-                    vals[(sCnt + i) * 2] = (int) Math.round(a.mah * 10.0);
-                    vals[(sCnt + i) * 2 + 1] = a.pct;
-                    sb.append(a.name).append('\0');
-                }
-                int fl = (r.fromBatteryStats ? 1 : 0) | (r.needsUsagePermission ? 2 : 0);
-                NativeCore.nativeUiUpdateConso(fl, (int) Math.round(r.totalDrainMah * 10.0), sCnt, aCnt,
-                        vals, sb.toString().getBytes(StandardCharsets.UTF_8));
+                lastConsoReport = r;
+                pushConsoToNative(r);
                 requestRender();
                 if (force) mainH.post(new Runnable() { @Override public void run() { toast(I18n.t("Bilan actualisé", "Report updated")); } });
             }

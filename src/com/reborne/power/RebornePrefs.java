@@ -47,6 +47,9 @@ public final class RebornePrefs {
     public static boolean isFlowFullHw(Context ctx) { return sp(ctx).getBoolean("flow_full_hw", false); }
     public static void setFlowFullHw(Context ctx, boolean v) { sp(ctx).edit().putBoolean("flow_full_hw", v).apply(); }
 
+    public static boolean isAlertNotifEnabled(Context ctx) { return sp(ctx).getBoolean("alert_notif_enabled", false); }
+    public static void setAlertNotifEnabled(Context ctx, boolean v) { sp(ctx).edit().putBoolean("alert_notif_enabled", v).apply(); }
+
     public static int getLangMode(Context ctx) {
         int m = sp(ctx).getInt("lang_mode", I18n.LANG_AUTO);
         return (m < 0 || m > 2) ? I18n.LANG_AUTO : m;

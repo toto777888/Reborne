@@ -143,11 +143,37 @@ render_tab1:
 
     // ========================================================================
     // CARD 1: CONSO TEMPS RÉEL PAR COMPOSANT / REAL-TIME POWER BY COMPONENT
+    // Interactive: tapping any of the 8 components expands its per-app drawer!
     // ========================================================================
+    adrp    x9, g_c_flags
+    ldr     w9, [x9, :lo12:g_c_flags]
+    lsr     w10, w9, #8
+    and     w10, w10, #15               // selComp (0=none, 1..8=comp 0..7)
+    lsr     w11, w9, #12
+    and     w11, w11, #15               // compCnt (0..5)
+    cmp     w11, #5
+    mov     w12, #5
+    csel    w11, w12, w11, gt
+    str     w10, [sp, #232]             // [sp+232] = selComp
+    str     w11, [sp, #236]             // [sp+236] = compCnt
+    mov     w13, #802                   // base Card 1 height
+    cbz     w10, .Lt1_c1h_st
+    cmp     w11, #1
+    mov     w12, #1
+    csel    w12, w12, w11, lt           // rows = max(1, compCnt)
+    mov     w14, #74
+    mul     w12, w12, w14
+    add     w12, w12, #92               // drawerH = 92 + rows*74
+    str     w12, [sp, #244]             // [sp+244] = drawerH
+    add     w13, w13, w12
+    add     w13, w13, #24               // card1H = 802 + drawerH + 24
+.Lt1_c1h_st:
+    str     w13, [sp, #240]             // [sp+240] = card1H
+
     mov     w0, #36
     mov     w1, w20
     mov     w2, #1008
-    mov     w3, #802
+    mov     w3, w13
     mov     w4, #0
     bl      ui_card
 
@@ -280,6 +306,26 @@ render_tab1:
     add     w25, w25, w20
     add     w25, w25, #116              // rowY
     ldr     w28, [x27, w26, uxtw #2]    // color
+
+    // Highlight selected top-4 component row & register click hit-target (40..43)
+    ldr     w9, [sp, #232]
+    add     w10, w26, #1
+    cmp     w9, w10
+    bne     .Lt1_t4_nohl
+    mov     w0, #426
+    sub     w1, w25, #8
+    mov     w2, #592
+    mov     w3, #86
+    mov     w4, #20
+    mov     w5, w28
+    bl      ui_tint_box
+.Lt1_t4_nohl:
+    mov     w0, #426
+    sub     w1, w25, #8
+    mov     w2, #592
+    mov     w3, #86
+    add     w4, w26, #40
+    bl      ui_hit_add
 
     // AA colored dot
     mov     w0, #444
@@ -416,7 +462,18 @@ render_tab1:
     ldr     w4, =C_BRD_DARK
     ldr     w10, =C_BRD_AMOL
     csel    w4, w10, w4, ne
+    ldr     w9, [sp, #232]
+    add     w10, w26, #1
+    cmp     w9, w10
+    csel    w4, w28, w4, eq             // accent border when selected!
     bl      ui_inner_box
+
+    mov     w0, w25
+    fmov    w1, s21
+    mov     w2, #456
+    mov     w3, #124
+    add     w4, w26, #40                // hit-target 44..47
+    bl      ui_hit_add
 
     // Colored dot
     add     w0, w25, #28
@@ -518,9 +575,170 @@ render_tab1:
     add     w26, w26, #1
     b       .Lt1_b4_lp
 
+    // ---- EXPANDABLE PER-COMPONENT APP DETAIL DRAWER (when selComp 1..8) ----
 .Lt1_after_c1:
-    add     w20, w20, #830
-    str     w20, [x29, #88]             // save leftMidY (below Card 1 Donut)
+    ldr     w25, [sp, #232]             // selComp (1..8)
+    cbz     w25, .Lt1_c1_done
+    sub     w25, w25, #1                // compIdx (0..7)
+    adrp    x27, .Lsub_colors
+    add     x27, x27, :lo12:.Lsub_colors
+    ldr     w28, [x27, w25, uxtw #2]    // comp accent color
+    add     w26, w20, #788              // drawerY = y + 788
+
+    mov     w0, #72
+    mov     w1, w26
+    mov     w2, #936
+    ldr     w3, [sp, #244]              // drawerH
+    mov     w4, w28
+    bl      ui_inner_box
+
+    // Drawer header: "Détail : <Component Name>"
+    mov     x0, sp
+    adr     x1, .Ls1_det_pfx
+    bl      fmt_str_tr
+    adrp    x9, .Lsub_names_off
+    add     x9, x9, :lo12:.Lsub_names_off
+    ldr     w10, [x9, w25, uxtw #2]
+    adrp    x1, .Lsub_names_base
+    add     x1, x1, :lo12:.Lsub_names_base
+    add     x1, x1, w10, uxtw
+    bl      fmt_str_tr
+    mov     w0, #100
+    add     w1, w26, #24
+    mov     x2, sp
+    mov     w3, w28
+    mov     w4, #2
+    mov     w5, #0
+    bl      ui_text
+
+    // Close drawer button "×" (actionId 48)
+    mov     w0, #932
+    add     w1, w26, #14
+    mov     w2, #56
+    mov     w3, #48
+    adr     x4, .Lsm_x
+    ldr     w5, =C_SUB
+    mov     w6, #48
+    bl      ui_pill
+
+    ldr     w27, [sp, #236]             // compCnt (0..5)
+    cbnz    w27, .Lt1_cd_list
+    mov     w0, #540
+    add     w1, w26, #96
+    adr     x2, .Ls1_comp_empty
+    ldr     w3, =C_DIM
+    mov     w4, #4
+    mov     w5, #1
+    bl      ui_text_tr
+    b       .Lt1_c1_done
+
+.Lt1_cd_list:
+    // baseIdx = g_c_scnt + g_c_acnt
+    adrp    x9, g_c_scnt
+    ldr     w9, [x9, :lo12:g_c_scnt]
+    adrp    x10, g_c_acnt
+    ldr     w10, [x10, :lo12:g_c_acnt]
+    add     w9, w9, w10
+    str     w9, [sp, #248]              // [sp+248] = baseIdx
+    mov     w25, #0                     // k = 0..compCnt-1
+.Lt1_cd_lp:
+    cmp     w25, w27
+    bge     .Lt1_c1_done
+    mov     w9, #74
+    mul     w10, w25, w9
+    add     w10, w10, w26
+    add     w10, w10, #82               // itemY
+    fmov    s20, w10
+
+    // Label index = 1 + baseIdx + k
+    ldr     w11, [sp, #248]
+    add     w11, w11, w25
+    add     w12, w11, #1
+    adrp    x13, g_c_loff
+    add     x13, x13, :lo12:g_c_loff
+    ldr     w14, [x13, w12, uxtw #2]
+    adrp    x2, g_c_lbl
+    add     x2, x2, :lo12:g_c_lbl
+    add     x2, x2, w14, uxtw
+    mov     w0, #100
+    fmov    w1, s20
+    ldr     w3, =C_TXT
+    mov     w4, #4
+    mov     w5, #0
+    bl      ui_text
+
+    // Value right-aligned: "X.X mAh • XX%"
+    ldr     w11, [sp, #248]
+    add     w11, w11, w25
+    lsl     w12, w11, #1
+    adrp    x13, g_c_vals
+    add     x13, x13, :lo12:g_c_vals
+    ldr     w14, [x13, w12, uxtw #2]    // deciMah
+    add     w12, w12, #1
+    ldr     w15, [x13, w12, uxtw #2]    // pct
+    fmov    s21, w15
+    mov     x0, sp
+    sxtw    x1, w14
+    mov     w2, #1
+    mov     w3, #0
+    bl      fmt_dec
+    adr     x1, .Ls1_mah_dot
+    bl      fmt_str
+    fmov    w1, s21
+    sxtw    x1, w1
+    mov     w2, #0
+    bl      fmt_int
+    mov     w9, #'%'
+    strb    w9, [x0], #1
+    strb    wzr, [x0]
+    mov     w0, #980
+    fmov    w1, s20
+    mov     x2, sp
+    mov     w3, w28
+    mov     w4, #4
+    mov     w5, #2
+    bl      ui_text
+
+    // Progress bar (x=100, y=itemY+42, w=880, h=12, r=6)
+    mov     w0, #100
+    fmov    w1, s20
+    add     w1, w1, #42
+    mov     w2, #880
+    mov     w3, #12
+    mov     w4, #6
+    ldr     w5, =C_TRACK
+    mov     w6, #0
+    bl      ui_rrect
+
+    fmov    w15, s21
+    mov     w9, #880
+    mul     w9, w9, w15
+    mov     w10, #100
+    udiv    w9, w9, w10
+    cmp     w9, #12
+    mov     w10, #12
+    csel    w9, w10, w9, lt
+    cmp     w9, #880
+    mov     w10, #880
+    csel    w9, w10, w9, gt
+    mov     w0, #100
+    fmov    w1, s20
+    add     w1, w1, #42
+    mov     w2, w9
+    mov     w3, #12
+    mov     w4, #6
+    mov     w5, w28
+    mov     w6, #0
+    bl      ui_rrect
+
+    add     w25, w25, #1
+    b       .Lt1_cd_lp
+
+.Lt1_c1_done:
+    ldr     w9, [sp, #240]              // card1H
+    add     w9, w9, #28
+    add     w20, w20, w9
+    str     w20, [x29, #88]             // save leftMidY (below Card 1 Donut + optional drawer)
     // In wide 2-column mode, place Card 2 (History Graph) in Right Column starting at startY!
     adrp    x9, g_wide_mode
     ldr     w9, [x9, :lo12:g_wide_mode]
@@ -2260,14 +2478,14 @@ render_settings_modal:
     ldr     w27, [x9, :lo12:g_wide_mode]
     cbnz    w27, .Lsm_hdr_wide
 
-    // Portrait modal card (x=54, w=972, h=1394, r=42)
+    // Portrait modal card (x=54, w=972, h=1504, r=42)
     adrp    x9, g_top_in
     ldr     w20, [x9, :lo12:g_top_in]
-    add     w20, w20, #64
+    add     w20, w20, #48
     mov     w0, #54
     mov     w1, w20
     mov     w2, #972
-    mov     w3, #1394
+    mov     w3, #1504
     mov     w4, #42
     tst     w21, #1
     ldr     w5, =C_CARD_DARK
@@ -2316,9 +2534,9 @@ render_settings_modal:
     b       .Lsm_rows_start
 
 .Lsm_hdr_wide:
-    // Wide 2-column landscape modal card (x=64, w=1996, h=766, centered vertically!)
+    // Wide 2-column landscape modal card (x=64, w=1996, h=866, centered vertically!)
     ldr     w20, [x19, #12]
-    sub     w20, w20, #766
+    sub     w20, w20, #866
     asr     w20, w20, #1
     cmp     w20, #20
     mov     w9, #20
@@ -2326,7 +2544,7 @@ render_settings_modal:
     mov     w0, #64
     mov     w1, w20
     mov     w2, #1996
-    mov     w3, #766
+    mov     w3, #866
     mov     w4, #42
     tst     w21, #1
     ldr     w5, =C_CARD_DARK
@@ -2373,11 +2591,11 @@ render_settings_modal:
     ldr     w4, =C_BRD_DARK
     bl      ui_fill_rect
 
-    // Center vertical divider between Left (Rows 1..5) and Right (Rows 6..9)
+    // Center vertical divider between Left (Rows 1..5b) and Right (Rows 6..9)
     mov     w0, #1061
     add     w1, w20, #132
     mov     w2, #2
-    mov     w3, #604
+    mov     w3, #704
     ldr     w4, =C_BRD_DARK
     bl      ui_fill_rect
 
@@ -2550,15 +2768,38 @@ render_settings_modal:
     mov     w4, #18
     bl      draw_toggle_switch
 
+    // Row 5b: Notifications d'alerte (charge bridée / surchauffe)
+    mov     w0, #96
+    add     w1, w20, #732
+    adr     x2, .Lsm_alert
+    ldr     w3, =C_TXT
+    mov     w4, #2
+    mov     w5, #0
+    bl      ui_text_tr
+    mov     w0, #96
+    add     w1, w20, #776
+    adr     x2, .Lsm_alert_s
+    ldr     w3, =C_DIM
+    mov     w4, #4
+    mov     w5, #0
+    bl      ui_text_tr
+    mov     w0, #876
+    add     w1, w20, #740
+    tst     w21, #0x2000
+    cset    w2, ne
+    ldr     w3, =C_AMB
+    mov     w4, #33
+    bl      draw_toggle_switch
+
     // Row 6: Fréquence de rafraîchissement
-    // In wide 2-column modal, switch to Right Column (xShift=+1016) & align Row 6 to top (y -= 600)!
+    // In wide 2-column modal, switch to Right Column (xShift=+1016) & align Row 6 to top (y -= 710)!
     cbz     w27, .Lsm_r6_start
     mov     w0, #1016
     bl      ui_set_col
-    sub     w20, w20, #600
+    sub     w20, w20, #710
 .Lsm_r6_start:
     mov     w0, #96
-    add     w1, w20, #742
+    add     w1, w20, #852
     adr     x2, .Lsm_rate
     ldr     w3, =C_TXT
     mov     w4, #2
@@ -2569,7 +2810,7 @@ render_settings_modal:
     ldr     w22, [x9, :lo12:g_poll_ms]
 
     mov     w0, #96
-    add     w1, w20, #794
+    add     w1, w20, #904
     mov     w2, #280
     mov     w3, #62
     adr     x4, .Lsm_05s
@@ -2581,7 +2822,7 @@ render_settings_modal:
     bl      ui_pill
 
     mov     w0, #400
-    add     w1, w20, #794
+    add     w1, w20, #904
     mov     w2, #280
     mov     w3, #62
     adr     x4, .Lsm_10s
@@ -2598,7 +2839,7 @@ render_settings_modal:
     bl      ui_pill
 
     mov     w0, #704
-    add     w1, w20, #794
+    add     w1, w20, #904
     mov     w2, #280
     mov     w3, #62
     adr     x4, .Lsm_20s
@@ -2611,7 +2852,7 @@ render_settings_modal:
 
     // Row 7: Mode ADB sans Shizuku
     mov     w0, #96
-    add     w1, w20, #896
+    add     w1, w20, #1006
     adr     x2, .Lsm_adb_hdr
     ldr     w3, =C_EMR
     mov     w4, #2
@@ -2619,7 +2860,7 @@ render_settings_modal:
     bl      ui_text_tr
 
     mov     w0, #96
-    add     w1, w20, #946
+    add     w1, w20, #1056
     mov     w2, #888
     mov     w3, #66
     adr     x4, .Lsm_adb_btn
@@ -2629,7 +2870,7 @@ render_settings_modal:
 
     // Row 8: Widgets & Historique
     mov     w0, #96
-    add     w1, w20, #1052
+    add     w1, w20, #1162
     adr     x2, .Lsm_wid_hdr
     ldr     w3, =C_SUB
     mov     w4, #2
@@ -2637,7 +2878,7 @@ render_settings_modal:
     bl      ui_text_tr
 
     mov     w0, #96
-    add     w1, w20, #1104
+    add     w1, w20, #1214
     mov     w2, #280
     mov     w3, #66
     adr     x4, .Lsm_w21
@@ -2646,7 +2887,7 @@ render_settings_modal:
     bl      ui_pill
 
     mov     w0, #400
-    add     w1, w20, #1104
+    add     w1, w20, #1214
     mov     w2, #280
     mov     w3, #66
     adr     x4, .Lsm_w41
@@ -2655,7 +2896,7 @@ render_settings_modal:
     bl      ui_pill
 
     mov     w0, #704
-    add     w1, w20, #1104
+    add     w1, w20, #1214
     mov     w2, #280
     mov     w3, #66
     adr     x4, .Lsm_clr
@@ -2665,7 +2906,7 @@ render_settings_modal:
 
     // Row 9: Langue / Language (Auto | Français | English)
     mov     w0, #96
-    add     w1, w20, #1206
+    add     w1, w20, #1316
     adr     x2, .Lsm_lang
     ldr     w3, =C_TXT
     mov     w4, #2
@@ -2676,7 +2917,7 @@ render_settings_modal:
     and     w22, w22, #3                // langMode: 0=Auto, 1=FR, 2=EN
 
     mov     w0, #96
-    add     w1, w20, #1256
+    add     w1, w20, #1366
     mov     w2, #280
     mov     w3, #62
     adr     x4, .Lsm_lauto
@@ -2688,7 +2929,7 @@ render_settings_modal:
     bl      ui_pill
 
     mov     w0, #400
-    add     w1, w20, #1256
+    add     w1, w20, #1366
     mov     w2, #280
     mov     w3, #62
     adr     x4, .Lsm_lfr
@@ -2700,7 +2941,7 @@ render_settings_modal:
     bl      ui_pill
 
     mov     w0, #704
-    add     w1, w20, #1256
+    add     w1, w20, #1366
     mov     w2, #280
     mov     w3, #62
     adr     x4, .Lsm_len
@@ -2796,6 +3037,8 @@ render_settings_modal:
 .Ls1_top_apps:  .asciz "TOP APPLICATIONS", "TOP APPS"
 .Ls1_sp_mah:    .asciz " mAh"
 .Ls1_mah_dot:   .asciz " mAh • "
+.Ls1_det_pfx:   .asciz "Applis : ", "Apps: "
+.Ls1_comp_empty:.asciz "Aucune appli enregistrée sur ce composant", "No app usage recorded for this component"
 
 .Lsm_title:     .asciz "Paramètres Reborne", "Reborne Settings"
 .Lsm_ver:       .asciz "v1.0.0"
@@ -2808,7 +3051,9 @@ render_settings_modal:
 .Lsm_overlay_s: .asciz "Pilule puissance par-dessus vos applis", "Floating power pill over your apps"
 .Lsm_opacity:   .asciz "Opacité de l'overlay", "Overlay opacity"
 .Lsm_notif:     .asciz "Notification permanente", "Persistent Notification"
-.Lsm_notif_s:   .asciz "Télémétrie continue + alerte tension", "Continuous telemetry + voltage alert"
+.Lsm_notif_s:   .asciz "Télémétrie continue en barre d'état", "Continuous telemetry in status bar"
+.Lsm_alert:     .asciz "Notifications d'alerte", "Alert Notifications"
+.Lsm_alert_s:   .asciz "Alerte charge bridée, tension basse ou surchauffe", "Alert on throttled charge, low voltage or overheat"
 .Lsm_rate:      .asciz "Fréquence de rafraîchissement", "Refresh rate"
 .Lsm_05s:       .asciz "0.5s"
 .Lsm_10s:       .asciz "1.0s"
